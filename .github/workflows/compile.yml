@@ -36,7 +36,7 @@ jobs:
         with:
           nuitka-version: main
           script-name: src/ankiminingassistant/main.py
-          mode: standalone
+          mode: app
           enable-plugins: pyside6
           include-package-data: soundcard
 
