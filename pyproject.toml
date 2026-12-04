@@ -19,6 +19,7 @@ dependencies = [
     "soundfile==0.13.1",
     "torch==2.2.2",
     "torchaudio==2.2.2",
+    "onnxruntime==1.23.2; platform_system == 'Darwin' and platform_machine == 'x86_64'",
     "silero-vad==5.1.2",
     "pillow>11.2.1",
     "numpy<2",
