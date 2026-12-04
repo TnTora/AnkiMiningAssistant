@@ -40,7 +40,7 @@ jobs:
           enable-plugins: pyside6
           include-package-data: |
             soundcard
-            silero-vad
+            silero_vad
 
       - name: Install pip-licenses
         run: pip install pip-licenses
