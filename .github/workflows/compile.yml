@@ -38,9 +38,12 @@ jobs:
           script-name: src/ankiminingassistant/main.py
           mode: app
           enable-plugins: pyside6
+          include-package: websockets
           include-package-data: |
             soundcard
             silero_vad
+          include-data-dir: src/ankiminingassistant/assets=assets
+          debug: true
 
       - name: Install pip-licenses
         run: pip install pip-licenses
