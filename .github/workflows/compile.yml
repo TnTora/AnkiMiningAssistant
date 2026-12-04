@@ -25,7 +25,7 @@ jobs:
         uses: astral-sh/setup-uv@v7
 
       - name: Get requirements
-        run: uv export --format requirements.txt --output-file requirements.txt
+        run: uv export --no-hashes --format requirements.txt --output-file requirements.txt
 
       - name: Install Dependencies
         run: |
