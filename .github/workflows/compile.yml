@@ -36,8 +36,9 @@ jobs:
         with:
           nuitka-version: main
           script-name: src/ankiminingassistant/main.py
-          mode: app
+          mode: standalone
           enable-plugins: pyside6
+          include-package-data: soundcard
 
       - name: Install pip-licenses
         run: pip install pip-licenses
