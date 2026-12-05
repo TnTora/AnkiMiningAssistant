@@ -157,7 +157,7 @@ def capture_screenshot(  # noqa: C901, PLR0915
     img_format: str = "WebP",
     max_resolution: str = "1080p",
 ) -> "PathLike | str | BytesIO":
-    print("capture_screenshot")
+    logger.debug("capture_screenshot")
     finish = threading.Event()
     file_data = None
     container = save_path or BytesIO()
@@ -165,12 +165,13 @@ def capture_screenshot(  # noqa: C901, PLR0915
 
     def shareable_content_completion_handler(shareable_content, error):
         nonlocal container
-        print("shareable_content_completion_handler")
+        logger.debug("shareable_content_completion_handler")
         try:
             if error is not None:
                 finish.set()
                 return
 
+            logger.debug("Window: %s", win)
             if win:
                 pred_format = f"windowID == {win.CGWindowID}"
                 pred = NSPredicate.predicateWithFormat_(pred_format)
@@ -189,13 +190,12 @@ def capture_screenshot(  # noqa: C901, PLR0915
                     container = None
                     finish.set()
                     return
-
+                logger.debug("capture_target: %s", capture_target)
                 content_filter = SCContentFilter(desktopIndependentWindow=capture_target)
             else:
                 capture_target = shareable_content.displays()[0]
+                logger.debug("capture_target: %s", capture_target)
                 content_filter = SCContentFilter(display=capture_target, excludingWindows=[])
-
-            print("post win")
 
             configuration = SCStreamConfiguration()
             configuration.setCapturesAudio_(False)
@@ -223,7 +223,7 @@ def capture_screenshot(  # noqa: C901, PLR0915
                     aspect_ratio = width/height
                     height = sqrt(resolution_limit/aspect_ratio)
                     width = aspect_ratio * height
-            print("post screen-region")
+            logger.debug("width: %s, height: %s", width, height)
 
             configuration.setWidth_(width)
             configuration.setHeight_(height)
@@ -236,7 +236,7 @@ def capture_screenshot(  # noqa: C901, PLR0915
 
     def capture_image_completion_handler(image, error):
         nonlocal file_data, container
-        print("capture_image_completion_handler")
+        logger.debug("capture_image_completion_handler")
         if image is None:
             container = None
             finish.set()
