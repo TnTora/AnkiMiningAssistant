@@ -145,6 +145,10 @@ resolutions = {
     "360p": 640*360,
 }
 
+import objc
+import traceback
+
+objc.options.verbose = True
 
 def capture_screenshot(  # noqa: C901, PLR0915
     save_path: "PathLike | str | None" = None,
@@ -153,7 +157,7 @@ def capture_screenshot(  # noqa: C901, PLR0915
     img_format: str = "WebP",
     max_resolution: str = "1080p",
 ) -> "PathLike | str | BytesIO":
-
+    print("capture_screenshot")
     finish = threading.Event()
     file_data = None
     container = save_path or BytesIO()
@@ -161,72 +165,78 @@ def capture_screenshot(  # noqa: C901, PLR0915
 
     def shareable_content_completion_handler(shareable_content, error):
         nonlocal container
-
-        if error is not None:
-            finish.set()
-            return
-
-        if win:
-            pred_format = f"windowID == {win.CGWindowID}"
-            pred = NSPredicate.predicateWithFormat_(pred_format)
-            capture_target_matches = shareable_content.windows().filteredArrayUsingPredicate_(pred)
-            if not capture_target_matches:
-                # TODO: log and inform the user
-                container = None
+        print("shareable_content_completion_handler")
+        try:
+            if error is not None:
                 finish.set()
                 return
 
-            capture_target = None
-            if len(capture_target_matches) > 0:
-                capture_target = capture_target_matches[0]
+            if win:
+                pred_format = f"windowID == {win.CGWindowID}"
+                pred = NSPredicate.predicateWithFormat_(pred_format)
+                capture_target_matches = shareable_content.windows().filteredArrayUsingPredicate_(pred)
+                if not capture_target_matches:
+                    # TODO: log and inform the user
+                    container = None
+                    finish.set()
+                    return
 
-            if capture_target is None:
-                container = None
-                finish.set()
-                return
+                capture_target = None
+                if len(capture_target_matches) > 0:
+                    capture_target = capture_target_matches[0]
 
-            content_filter = SCContentFilter(desktopIndependentWindow=capture_target)
-        else:
-            capture_target = shareable_content.displays()[0]
-            content_filter = SCContentFilter(display=capture_target, excludingWindows=[])
+                if capture_target is None:
+                    container = None
+                    finish.set()
+                    return
 
-        configuration = SCStreamConfiguration()
-        configuration.setCapturesAudio_(False)
-        configuration.setPreservesAspectRatio_(True)
-        configuration.setShowsCursor_(False)
-        configuration.setIgnoreShadowsSingleWindow_(True)
-        configuration.setIgnoreGlobalClipSingleWindow_(True)
-        configuration.setIgnoreShadowsDisplay_(True)
-        configuration.setIgnoreGlobalClipDisplay_(True)
-        configuration.setCaptureResolution_(SCCaptureResolutionBest)
+                content_filter = SCContentFilter(desktopIndependentWindow=capture_target)
+            else:
+                capture_target = shareable_content.displays()[0]
+                content_filter = SCContentFilter(display=capture_target, excludingWindows=[])
 
-        if screen_region:
-            x1, y1, x2, y2 = screen_region
-            configuration.setSourceRect_(CGRect(CGPoint(x1, y1), CGSize(x2-x1, y2-y1)))
-            width = x2-x1
-            height = y2-y1
-        else:
-            # adjust for high DPI scaling
-            width = capture_target.frame().size.width*content_filter.pointPixelScale()
-            height = capture_target.frame().size.height*content_filter.pointPixelScale()
+            print("post win")
 
-        if max_resolution in resolutions:
-            resolution_limit = resolutions[max_resolution]
-            if width*height > resolution_limit:
-                aspect_ratio = width/height
-                height = sqrt(resolution_limit/aspect_ratio)
-                width = aspect_ratio * height
+            configuration = SCStreamConfiguration()
+            configuration.setCapturesAudio_(False)
+            configuration.setPreservesAspectRatio_(True)
+            configuration.setShowsCursor_(False)
+            configuration.setIgnoreShadowsSingleWindow_(True)
+            configuration.setIgnoreGlobalClipSingleWindow_(True)
+            configuration.setIgnoreShadowsDisplay_(True)
+            configuration.setIgnoreGlobalClipDisplay_(True)
+            configuration.setCaptureResolution_(SCCaptureResolutionBest)
 
-        configuration.setWidth_(width)
-        configuration.setHeight_(height)
+            if screen_region:
+                x1, y1, x2, y2 = screen_region
+                configuration.setSourceRect_(CGRect(CGPoint(x1, y1), CGSize(x2-x1, y2-y1)))
+                width = x2-x1
+                height = y2-y1
+            else:
+                # adjust for high DPI scaling
+                width = capture_target.frame().size.width*content_filter.pointPixelScale()
+                height = capture_target.frame().size.height*content_filter.pointPixelScale()
 
-        SCScreenshotManager.captureImageWithFilter_configuration_completionHandler_(
-            content_filter, configuration, capture_image_completion_handler
-        )
+            if max_resolution in resolutions:
+                resolution_limit = resolutions[max_resolution]
+                if width*height > resolution_limit:
+                    aspect_ratio = width/height
+                    height = sqrt(resolution_limit/aspect_ratio)
+                    width = aspect_ratio * height
+            print("post screen-region")
+
+            configuration.setWidth_(width)
+            configuration.setHeight_(height)
+
+            SCScreenshotManager.captureImageWithFilter_configuration_completionHandler_(
+                content_filter, configuration, capture_image_completion_handler
+            )
+        except Exception:
+            traceback.print_exc()
 
     def capture_image_completion_handler(image, error):
         nonlocal file_data, container
-
+        print("capture_image_completion_handler")
         if image is None:
             container = None
             finish.set()
