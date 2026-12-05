@@ -46,6 +46,7 @@ jobs:
           macos-app-console-mode: force
           macos-app-name: AnkiMiningAssistant
           macos-prohibit-multiple-instances: true
+          report: compilation-report.xml
           # macos-app-protected-resource: 
           # debug: true
           # no-debug-immortal-assumptions: true
