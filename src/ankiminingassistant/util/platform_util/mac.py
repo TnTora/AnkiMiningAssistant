@@ -164,6 +164,7 @@ def capture_screenshot(  # noqa: C901, PLR0915
         logger.debug("shareable_content_completion_handler")
 
         if error is not None:
+            logger.error("shareable_content_completion_handler: %s", error)
             finish.set()
             return
 
@@ -231,7 +232,14 @@ def capture_screenshot(  # noqa: C901, PLR0915
     def capture_image_completion_handler(image, error):
         nonlocal file_data, container
         logger.debug("capture_image_completion_handler")
+
+        if error is not None:
+            logger.error("capture_image_completion_handler: %s", error)
+            finish.set()
+            return
+
         if image is None:
+            logger.error("capture_image_completion_handler: image is None")
             container = None
             finish.set()
             return
