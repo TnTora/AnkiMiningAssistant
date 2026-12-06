@@ -25,7 +25,6 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
 
-
       - name: Get requirements
         run: uv export --no-hashes --format requirements.txt --output-file requirements.txt
 
@@ -47,8 +46,9 @@ jobs:
             silero_vad
           include-data-dir: src/ankiminingassistant/assets=assets
           report: compilation-report.xml
-          macos-app-console-mode: force
+          # macos-app-console-mode: force
           macos-app-name: AnkiMiningAssistant
+          macos-signed-app-name: com.ankiminingassistant
           macos-prohibit-multiple-instances: true
           output-dir: build
           output-file: AnkiMiningAssistant
@@ -73,8 +73,8 @@ jobs:
           report: compilation-report.xml
           output-dir: build
           output-file: AnkiMiningAssistant
-          # mingw64: true
-          low-memory: true
+          mingw64: true
+          # low-memory: true
           # debug: true
           # no-debug-immortal-assumptions: true
 
@@ -107,6 +107,8 @@ jobs:
       #     output-file: AnkiMiningAssistant
       #     # debug: true
       #     # no-debug-immortal-assumptions: true
+      - name: Remove build files
+        run: rm -r build/*.build
 
       - name: Install pip-licenses
         run: pip install pip-licenses
