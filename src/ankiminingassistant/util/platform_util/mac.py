@@ -191,11 +191,11 @@ def capture_screenshot(  # noqa: C901, PLR0915
                     finish.set()
                     return
                 logger.debug("capture_target: %s", capture_target)
-                content_filter = SCContentFilter(desktopIndependentWindow=capture_target)
+                content_filter = SCContentFilter.alloc().initWithDesktopIndependentWindow_(capture_target)
             else:
                 capture_target = shareable_content.displays()[0]
                 logger.debug("capture_target: %s", capture_target)
-                content_filter = SCContentFilter(display=capture_target, excludingWindows=[])
+                content_filter = SCContentFilter.alloc().initWithDisplay_excludingWindows_(capture_target, [])
 
             configuration = SCStreamConfiguration()
             configuration.setCapturesAudio_(False)
