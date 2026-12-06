@@ -8,7 +8,7 @@ jobs:
   build:
     strategy:
       matrix:
-        os: [macos-15-intel]
+        os: [macos-15-intel, macos-latest, ubuntu-latest, windows-latest]
 
     runs-on: ${{ matrix.os }}
 
@@ -31,7 +31,8 @@ jobs:
         run: |
           pip install -r requirements.txt
 
-      - name: Build Executable
+      - name: Build Executable macOS
+        if: runner.os == 'macOS'
         uses: Nuitka/Nuitka-Action@main
         with:
           nuitka-version: main
@@ -43,11 +44,32 @@ jobs:
             soundcard
             silero_vad
           include-data-dir: src/ankiminingassistant/assets=assets
+          report: compilation-report.xml
           macos-app-console-mode: force
           macos-app-name: AnkiMiningAssistant
           macos-prohibit-multiple-instances: true
-          report: compilation-report.xml
+          output-dir: build
+          output-file: AnkiMiningAssistant
           # macos-app-protected-resource: 
+          # debug: true
+          # no-debug-immortal-assumptions: true
+
+      - name: Build Executable non-macOS
+        if: runner.os != 'macOS'
+        uses: Nuitka/Nuitka-Action@main
+        with:
+          nuitka-version: main
+          script-name: src/ankiminingassistant/main.py
+          mode: app
+          enable-plugins: pyside6
+          include-package: websockets
+          include-package-data: |
+            soundcard
+            silero_vad
+          include-data-dir: src/ankiminingassistant/assets=assets
+          report: compilation-report.xml
+          output-dir: build
+          output-file: AnkiMiningAssistant
           # debug: true
           # no-debug-immortal-assumptions: true
 
