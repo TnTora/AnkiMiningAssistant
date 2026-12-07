@@ -1,3 +1,6 @@
+# ty: ignore[missing-module-member]
+# ty: ignore[missing-attribute]
+
 import Quartz
 # import ApplicationServices
 # import ScriptingBridge
@@ -152,11 +155,11 @@ def capture_screenshot(  # noqa: C901, PLR0915
     screen_region: tuple | None = None,
     img_format: str = "WebP",
     max_resolution: str = "1080p",
-) -> "PathLike | str | BytesIO":
+) -> "PathLike | str | BytesIO | None":
     logger.debug("capture_screenshot")
     finish = threading.Event()
     file_data = None
-    container = save_path or BytesIO()
+    container = save_path if save_path is not None else BytesIO()
     pool = NSAutoreleasePool.alloc().init()
 
     def shareable_content_completion_handler(shareable_content, error):
@@ -175,7 +178,6 @@ def capture_screenshot(  # noqa: C901, PLR0915
             capture_target_matches = shareable_content.windows().filteredArrayUsingPredicate_(pred)
             if not capture_target_matches:
                 # TODO: log and inform the user
-                container = None
                 finish.set()
                 return
 
@@ -184,7 +186,6 @@ def capture_screenshot(  # noqa: C901, PLR0915
                 capture_target = capture_target_matches[0]
 
             if capture_target is None:
-                container = None
                 finish.set()
                 return
             logger.debug("capture_target: %s", capture_target)
@@ -240,7 +241,6 @@ def capture_screenshot(  # noqa: C901, PLR0915
 
         if image is None:
             logger.error("capture_image_completion_handler: image is None")
-            container = None
             finish.set()
             return
 
@@ -262,4 +262,4 @@ def capture_screenshot(  # noqa: C901, PLR0915
 
     finish.wait()
     del pool
-    return container
+    return container if file_data is not None else None

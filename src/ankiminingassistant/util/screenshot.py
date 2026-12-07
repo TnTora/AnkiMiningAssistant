@@ -95,7 +95,7 @@ def _take_screenshot(curr_time: datetime | None = None, wait_sec: float | None =
             )
             screen_region = tuple(int(ImageSettings.pixel_ratio*(a+b)) for a, b in zip(screen_region, offsets, strict=True))
 
-        tmp_img: PathLike | str | BytesIO = capture_screenshot(save_path, win, screen_region=screen_region, img_format=ImageSettings.format)
+        tmp_img = capture_screenshot(save_path, win, screen_region=screen_region, img_format=ImageSettings.format)
 
         if isinstance(tmp_img, BytesIO):
             images_tmp.append(ImageStored(img_bytesIO=tmp_img, time=curr_time))

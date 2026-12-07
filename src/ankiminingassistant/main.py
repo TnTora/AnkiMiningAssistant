@@ -719,11 +719,11 @@ class MainWindow(QMainWindow):
         self.anki_sentence.setText(sentence)
 
     @Slot(bool)
-    def update_play_button(self, state):
+    def update_play_button(self, state) -> None:
         text = "Pause" if state else "Play"
         self.play_button.setText(text)
 
-    def update_note_button_slot_gen(self, *, update_img: bool, update_audio: bool) -> None:
+    def update_note_button_slot_gen(self, *, update_img: bool, update_audio: bool):
         @Slot()
         def update_note_button() -> None:
             if settings.general.last_session == "Manual":
@@ -768,7 +768,7 @@ class MainWindow(QMainWindow):
 
     def add_session(self) -> None:
         new_session_name = str(datetime.now())
-        sessionsdb.sessions_dict[new_session_name]: Session = {
+        sessionsdb.sessions_dict[new_session_name] = {
             "AppName": "",
             "WindowTitle": "",
             "continuous_recording": settings.audio.continuous_recording,
@@ -925,7 +925,7 @@ class MainWindow(QMainWindow):
 
         self.monitoring_button.setEnabled(True)
 
-    def set_check_setting_slot_gen(self, setting: "SessionKeysBool") -> None:
+    def set_check_setting_slot_gen(self, setting: "SessionKeysBool"):
         @Slot(Qt.CheckState)
         def set_check_setting(state: Qt.CheckState) -> None:
             if state == Qt.CheckState.Checked:
@@ -995,7 +995,7 @@ class MainWindow(QMainWindow):
     def playAudio(self) -> None:
         if "primary" not in audio.buffers:
             return
-        if self.player_state.playing:
+        if self.player_state.playing and self.player:
             self.player.stop()
         else:
             self.player_state.total_intervals = len(audio.buffers["primary"])
@@ -1008,7 +1008,7 @@ class MainWindow(QMainWindow):
     def slider_released(self) -> None:
         if not self.player_state.playing:
             self.player_state.cursor = int((self.audio_slider.value()/10000)*self.player_state.total_intervals)
-        else:
+        elif self.player:
             self.player.stop()
             self.player.join()
             self.player_state.cursor = int((self.audio_slider.value()/10000)*self.player_state.total_intervals)
@@ -1084,7 +1084,7 @@ def main() -> None:
         screenshot.screenshot_manager.join()
         screenshot.screenshot_manager = None
 
-    if window.player_state.playing:
+    if window.player_state.playing and window.player:
         window.player.stop()
 
     if util_sockets.ws_server:

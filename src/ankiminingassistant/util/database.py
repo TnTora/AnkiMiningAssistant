@@ -404,7 +404,7 @@ class SessionDB:
                 for name, a_name, w_title, c_rec, a_up, open_gui, preview_note, use_screen_region, screen_region in conn.execute("""
                     SELECT name, AppName, WindowTitle, continuous_recording, auto_update, open_in_browser, preview_note, use_screen_region, screen_region FROM sessions
                 """):
-                    self.sessions_dict[name]: Session = {
+                    self.sessions_dict[name] = {
                         "AppName": a_name,
                         "WindowTitle": w_title,
                         "continuous_recording": c_rec,
