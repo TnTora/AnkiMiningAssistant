@@ -68,6 +68,9 @@ jobs:
         run: |
           mv "build/main.app" "build/AnkiMiningAssistant.app"
 
+      - name: Check version output
+        run: echo "Version is '${{ steps.version-retriever.outputs.APP_VER }}'"
+
       - name: Build Executable Windows
         if: runner.os == 'Windows'
         uses: Nuitka/Nuitka-Action@main
