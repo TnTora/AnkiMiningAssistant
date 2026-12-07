@@ -33,8 +33,12 @@ jobs:
           pip install -r requirements.txt
 
       - name: Retrieve version
-        id: version-retriever
-        run: echo "APP_VER=$(uv version --short)" >> "$GITHUB_OUTPUT"
+        id: version_retriever
+        shell: bash
+        run: |
+          app_ver="$(uv version --short)"
+          echo "uv returned: '$app_ver'"
+          echo "app_ver=$app_ver" >> "$GITHUB_OUTPUT"
 
       - name: Build Executable macOS
         if: runner.os == 'macOS'
@@ -43,7 +47,7 @@ jobs:
           nuitka-version: main
           script-name: src/ankiminingassistant/main.py
           product-name: AnkiMiningAssistant
-          product-version: ${{ steps.version-retriever.outputs.APP_VER }}
+          product-version: ${{ steps.version_retriever.outputs.app_ver }}
           mode: app
           enable-plugins: pyside6
           include-package: websockets
@@ -69,7 +73,9 @@ jobs:
           mv "build/main.app" "build/AnkiMiningAssistant.app"
 
       - name: Check version output
-        run: echo "Version is '${{ steps.version-retriever.outputs.APP_VER }}'"
+        env:
+          APP_VER: ${{ steps.version_retriever.outputs.app_ver }}
+        run: echo "Version is '$APP_VER'"
 
       - name: Build Executable Windows
         if: runner.os == 'Windows'
@@ -78,7 +84,7 @@ jobs:
           nuitka-version: main
           script-name: src/ankiminingassistant/main.py
           product-name: AnkiMiningAssistant
-          product-version: ${{ steps.version-retriever.outputs.APP_VER }}
+          product-version: ${{ steps.version_retriever.outputs.app_ver }}
           mode: standalone
           enable-plugins: pyside6
           include-package: websockets
