@@ -38,6 +38,7 @@ jobs:
         with:
           nuitka-version: main
           script-name: src/ankiminingassistant/main.py
+          product-name: AnkiMiningAssistant
           mode: app
           enable-plugins: pyside6
           include-package: websockets
@@ -63,7 +64,8 @@ jobs:
         with:
           nuitka-version: main
           script-name: src/ankiminingassistant/main.py
-          mode: onefile
+          product-name: AnkiMiningAssistant
+          mode: standalone
           enable-plugins: pyside6
           include-package: websockets
           include-package-data: |
