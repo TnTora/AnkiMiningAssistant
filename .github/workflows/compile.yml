@@ -75,7 +75,7 @@ jobs:
           nuitka-version: main
           script-name: src/ankiminingassistant/main.py
           product-name: AnkiMiningAssistant
-          product-version: ${{ steps.version-retriever.APP_VER }}
+          product-version: ${{ steps.version-retriever.outputs.APP_VER }}
           mode: standalone
           enable-plugins: pyside6
           include-package: websockets
