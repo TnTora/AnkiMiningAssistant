@@ -32,6 +32,10 @@ jobs:
         run: |
           pip install -r requirements.txt
 
+      - name: Retrieve version
+        id: version-retriever
+        run: echo "APP_VER=$(uv version --short)" >> "$GITHUB_OUTPUT"
+
       - name: Build Executable macOS
         if: runner.os == 'macOS'
         uses: Nuitka/Nuitka-Action@main
@@ -39,6 +43,7 @@ jobs:
           nuitka-version: main
           script-name: src/ankiminingassistant/main.py
           product-name: AnkiMiningAssistant
+          product-version: ${{ steps.version-retriever.APP_VER }}
           mode: app
           enable-plugins: pyside6
           include-package: websockets
@@ -58,6 +63,11 @@ jobs:
           # debug: true
           # no-debug-immortal-assumptions: true
 
+      - name: Rename app bundle
+        if: runner.os == 'macOS'
+        run: |
+          mv "build/main.app" "build/AnkiMiningAssistant.app"
+
       - name: Build Executable Windows
         if: runner.os == 'Windows'
         uses: Nuitka/Nuitka-Action@main
@@ -65,6 +75,7 @@ jobs:
           nuitka-version: main
           script-name: src/ankiminingassistant/main.py
           product-name: AnkiMiningAssistant
+          product-version: ${{ steps.version-retriever.APP_VER }}
           mode: standalone
           enable-plugins: pyside6
           include-package: websockets
