@@ -1,15 +1,14 @@
 import threading
-import torch
-import torchaudio
 import sys
 import numpy as np
 import soundcard as sc
 import soundfile as sf
-from silero_vad import load_silero_vad
+
 from time import time
 from datetime import datetime, timedelta
 from collections import deque
 from itertools import islice
+from  pathlib import Path
 
 from typing import overload, Literal, TYPE_CHECKING
 from collections.abc import Iterator, Generator, Iterable
@@ -18,6 +17,8 @@ from util.custom_typings import AudioInputDevice
 from util import screenshot
 from util import sockets
 from util.database import audiodb, AudioSettings, GeneralSettings, sessionsdb
+
+from .vad_onnx import ONNX_Vad
 
 # TODO: add recording backend option in audio settings
 if False:
@@ -52,14 +53,14 @@ monitoringAudio = None
 buffers: dict[str, "AudioBuffer"] = {}
 record_audio_buffer: "recordAudioBuffer | None" = None
 
-model = load_silero_vad(onnx=True)
-resampler = torchaudio.transforms.Resample(AudioSettings.samplerate, 16000)
+model = ONNX_Vad(path=Path(__file__).resolve().parent.parent.parent / "assets/silero_vad.onnx")
+# resampler = torchaudio.transforms.Resample(AudioSettings.samplerate, 16000)
 
 
 class AudioInterval:
     __slots__ = ["data", "vad", "timestamp"]
 
-    def __init__(self, data: np.ndarray, vad: float | None = None, timestamp: float | None = None) -> None:
+    def __init__(self, data: np.ndarray, vad: float, timestamp: float | None = None) -> None:
         self.data: np.ndarray = data
         self.vad: float = vad
         self.timestamp: float = timestamp or time()
@@ -223,11 +224,11 @@ class AudioBuffer:
 
         for interval in reversed(cls.inactive_intervals):
 
-            if curr_time - interval.end_time - offset > cls.storage_time_limit:
+            if curr_time - interval.end_time - offset > cls.storage_time_limit:  # ty: ignore[unsupported-operator]
                 remove_up_to = cls.inactive_intervals.index(interval) + 1
                 break
 
-            offset += interval.end_time - interval.start_time
+            offset += interval.end_time - interval.start_time  # ty: ignore[unsupported-operator]
 
         cls.total_offset = offset
 
@@ -395,15 +396,7 @@ class recordAudioBuffer(threading.Thread):
 
             _data = data_queue.get()
 
-            data_tensor = torch.from_numpy(_data).reshape((self.audio_input.channels, -1))
-
-            if data_tensor.size(0) > 1:
-                data_tensor = data_tensor.mean(dim=0, keepdim=True)
-
-            if AudioSettings.samplerate != 16000:  # noqa: PLR2004
-                data_tensor = resampler(data_tensor)
-
-            speech_prob = model(data_tensor, 16000).item()
+            speech_prob = model(_data, AudioSettings.samplerate)
 
             if speech_prob < AudioSettings.vad_threshold and not AudioBuffer.inactive:
                 self.PAUSE += 1
