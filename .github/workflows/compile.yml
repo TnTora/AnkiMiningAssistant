@@ -53,7 +53,7 @@ jobs:
           include-package: websockets
           include-package-data: |
             soundcard
-            silero_vad
+            soxr
           include-data-dir: src/ankiminingassistant/assets=assets
           report: compilation-report.xml
           # macos-app-console-mode: force
@@ -62,7 +62,7 @@ jobs:
           macos-prohibit-multiple-instances: true
           output-dir: build
           output-file: AnkiMiningAssistant
-          nofollow-import-to: torchaudio.lib._torchaudio_sox
+          nofollow-import-to: sympy
           # macos-app-protected-resource: 
           # debug: true
           # no-debug-immortal-assumptions: true
@@ -90,12 +90,13 @@ jobs:
           include-package: websockets
           include-package-data: |
             soundcard
-            silero_vad
+            soxr
           include-data-dir: src/ankiminingassistant/assets=assets
           report: compilation-report.xml
           output-dir: build
           output-file: AnkiMiningAssistant
           mingw64: true
+          nofollow-import-to: sympy
           # low-memory: true
           # debug: true
           # no-debug-immortal-assumptions: true
