@@ -47,14 +47,11 @@ import logging
 logger = logging.getLogger("app_logger")
 
 monitoringAudio = None
-# audio_input: "AudioInputDevice | None" = None
-# buffer: "AudioBuffer | None" = None
-# secondary_buffer: "AudioBuffer | None" = None
+
 buffers: dict[str, "AudioBuffer"] = {}
 record_audio_buffer: "recordAudioBuffer | None" = None
 
 model = ONNX_Vad(path=Path(__file__).resolve().parent.parent.parent / "assets/silero_vad.onnx")
-# resampler = torchaudio.transforms.Resample(AudioSettings.samplerate, 16000)
 
 
 class AudioInterval:
@@ -386,6 +383,7 @@ class recordAudioBuffer(threading.Thread):
             if self.stop_rec.is_set():
                 AudioBuffer.pause()
                 record_worker.stop_recording()
+                model.reset()
                 break
 
             if self.resume_rec.is_set():
