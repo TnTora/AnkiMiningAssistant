@@ -18,7 +18,7 @@ dependencies = [
     "sounddevice==0.5.1",
     "soundfile==0.13.1",
     "onnxruntime==1.23.2; platform_system == 'Darwin' and platform_machine == 'x86_64'",
-    "onnxruntime; platform_system != 'Darwin' or platform_machine != 'x86_64'",
+    "onnxruntime>=1.24.0; platform_system != 'Darwin' or platform_machine != 'x86_64'",
     "pillow>11.2.1",
     "numpy>=2.4",
     "cffi==1.17.1",
