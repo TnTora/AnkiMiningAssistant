@@ -53,7 +53,7 @@ jobs:
           include-package: websockets
           include-package-data: |
             soundcard
-            silero_vad
+            soxr
           include-data-dir: src/ankiminingassistant/assets=assets
           report: compilation-report.xml
           # macos-app-console-mode: force
@@ -62,7 +62,7 @@ jobs:
           macos-prohibit-multiple-instances: true
           output-dir: build
           output-file: AnkiMiningAssistant
-          nofollow-import-to: torchaudio.lib._torchaudio_sox
+          nofollow-import-to: sympy
           # macos-app-protected-resource: 
           # debug: true
           # no-debug-immortal-assumptions: true
@@ -90,45 +90,22 @@ jobs:
           include-package: websockets
           include-package-data: |
             soundcard
-            silero_vad
+            soxr
           include-data-dir: src/ankiminingassistant/assets=assets
           report: compilation-report.xml
           output-dir: build
           output-file: AnkiMiningAssistant
           mingw64: true
+          nofollow-import-to: sympy
           # low-memory: true
           # debug: true
           # no-debug-immortal-assumptions: true
 
-      # Linux binary size is too big and not reliable, needs more research
-      # - name: Install build and PipeWire development packages
-      #   if: runner.os == 'Linux'
-      #   run: |
-      #     sudo apt-get update
-      #     sudo apt-get install -y \
-      #       build-essential \
-      #       pkg-config \
-      #       patchelf \
-      #       libpipewire-0.3-dev
+      - name: Rename dist folder
+        if: runner.os == 'Windows'
+        run: |
+          mv "build/main.dist" "build/AnkiMiningAssistant"
 
-      # - name: Build Executable Linux
-      #   if: runner.os == 'Linux'
-      #   uses: Nuitka/Nuitka-Action@main
-      #   with:
-      #     nuitka-version: main
-      #     script-name: src/ankiminingassistant/main.py
-      #     mode: onefile
-      #     enable-plugins: pyside6
-      #     include-package: websockets
-      #     include-package-data: |
-      #       soundcard
-      #       silero_vad
-      #     include-data-dir: src/ankiminingassistant/assets=assets
-      #     report: compilation-report.xml
-      #     output-dir: build
-      #     output-file: AnkiMiningAssistant
-      #     # debug: true
-      #     # no-debug-immortal-assumptions: true
       - name: Remove build files
         run: rm -r build/*.build
 

@@ -17,18 +17,17 @@ dependencies = [
     "SoundCard",
     "sounddevice==0.5.1",
     "soundfile==0.13.1",
-    "torch==2.2.2",
-    "torchaudio==2.2.2",
     "onnxruntime==1.23.2; platform_system == 'Darwin' and platform_machine == 'x86_64'",
-    "silero-vad==5.1.2",
+    "onnxruntime>=1.24.0; platform_system != 'Darwin' or platform_machine != 'x86_64'",
     "pillow>11.2.1",
-    "numpy<2",
+    "numpy>=2.4",
     "cffi==1.17.1",
     "pyobjc==13.1; platform_system == 'Darwin'",
     "PyWinCtl==0.4.1; platform_system == 'Linux'",
     "python-xlib; platform_system == 'Linux'",
     "jeepney; platform_system == 'Linux'",
     "pywin32; platform_system == 'Windows'",
+    "soxr>=1.2.0",
 ]
 
 [project.scripts]
