@@ -1,4 +1,4 @@
-name: Compile Deploy Ver
+name: Compile Deployment Version
 
 on:
   pull_request:
