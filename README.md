@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/454570c5-b7b6-4351-979c-d6014fb1e3f2
 
 ## Installation
 
-As of right now, the app is only available as a python package. In the future binaries/App bundle will be made available.
+As of right now, the app is only available as a python package. Binaries/App bundle built with Nuitka are being tested.
 
 To install the python package it is recommended to use `uv tool`:
 
@@ -59,7 +59,7 @@ To install the python package it is recommended to use `uv tool`:
     - `PortAudio` library.
 - run the following command in terminal
 ```
-uv tool install AnkiMiningAssistant --pyhton 3.12
+uv tool install AnkiMiningAssistant --python 3.12
 ```
 
 After installing, you can use the following command to open the application
