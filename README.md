@@ -171,8 +171,7 @@ If you notice problems with screenshots being cutoff or scaled wrong, try clicki
 | [SoundCard](https://github.com/bastibe/SoundCard) | BSD 3-clause |
 | [sounddevice](https://github.com/spatialaudio/python-sounddevice/) | MIT |
 | [soundfile](https://github.com/bastibe/python-soundfile) | BSD 3-Clause License |
-| [torch](https://github.com/pytorch/pytorch) | BSD-3-Clause  |
-| [torchaudio](https://github.com/pytorch/audio) | BSD-2-Clause license  |
+| [onnxruntime](https://github.com/microsoft/onnxruntime) | MIT License  |
 | [silero-vad](https://github.com/snakers4/silero-vad) | MIT License |
 | [pillow](https://python-pillow.github.io/) | MIT-CMU |
 | [numpy](https://github.com/numpy/numpy) | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0  |
