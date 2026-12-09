@@ -1,7 +1,6 @@
 import threading
 import sys
 import numpy as np
-import soundcard as sc
 import soundfile as sf
 
 from time import time
