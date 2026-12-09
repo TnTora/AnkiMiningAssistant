@@ -134,10 +134,11 @@ class WebsocketManagerThread(threading.Thread):
                 msg = await self.text_received.get()
                 if not self.clients:
                     self.unsent_text.append(msg)
-                    return
+                    continue
                 for client in self.clients:
                     await client.send(msg)
             except asyncio.CancelledError:
+                logger.debug("asyncio.CancelledError: send_to_texthooker")
                 break
             except Exception as e:
                 # TODO: Specificy exceptions
@@ -157,7 +158,8 @@ class WebsocketManagerThread(threading.Thread):
             pass
         finally:
             self.clients.remove(websocket)
-            socket_signals.ws_state.emit(1)
+            if len(self.clients) == 0:
+                socket_signals.ws_state.emit(1)
 
     def run(self) -> None:
         async def start_server():
