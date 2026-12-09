@@ -8,6 +8,7 @@ from collections import deque
 from collections.abc import Iterator
 
 from PySide6.QtCore import Signal, QObject
+import shiboken6
 
 from util.screenshot import _take_screenshot
 from util.database import GeneralSettings, linedb
@@ -158,7 +159,7 @@ class WebsocketManagerThread(threading.Thread):
             pass
         finally:
             self.clients.remove(websocket)
-            if len(self.clients) == 0:
+            if len(self.clients) == 0 and shiboken6.isValid(socket_signals):
                 socket_signals.ws_state.emit(1)
 
     def run(self) -> None:
