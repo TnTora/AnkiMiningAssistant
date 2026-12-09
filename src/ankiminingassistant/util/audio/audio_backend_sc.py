@@ -1,6 +1,7 @@
 import sys
 import threading
 from queue import Queue
+
 from util.database import AudioSettings
 from util.custom_typings import AudioInputDevice
 
@@ -25,7 +26,7 @@ class recordingThreadSC(threading.Thread):
         self.recording_started = threading.Event()
         self.audio_input = audio_input
 
-        self.blocksize = int(AudioSettings.samplerate*AudioSettings.interval_duration)
+        self.blocksize = int(AudioSettings.samplerate*AudioSettings.interval_duration)*2
         if sys.platform == "darwin":
             self.blocksize = None
 
