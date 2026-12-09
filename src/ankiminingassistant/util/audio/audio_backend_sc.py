@@ -1,12 +1,14 @@
 import sys
 import threading
-import soundcard as sc
 from queue import Queue
 from util.database import AudioSettings
 from util.custom_typings import AudioInputDevice
 
 
 def get_audio_inputs_sc() -> tuple:
+    # import soundcard here to avoid initializing thread to MTA on Windows
+    # which would conflict with PySide initializing it to STA
+    import soundcard as sc  # noqa: PLC0415
     audio_inputs: list = sc.all_microphones(include_loopback=True)
     for i, a_input in enumerate(audio_inputs):
         if a_input.name == AudioSettings.audio_input:
