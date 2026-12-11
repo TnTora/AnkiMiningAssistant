@@ -1,12 +1,13 @@
-from threading import Event, Thread
-import soundcard as sc
 import sys
+from collections.abc import Sequence
+from threading import Event, Thread
+
+import soundcard as sc
+
+from util.database import settings
 
 from . import audio
 from .shared_components import PlayerSignals, PlayerState
-from util.database import settings
-
-from collections.abc import Sequence
 
 platform = sys.platform
 

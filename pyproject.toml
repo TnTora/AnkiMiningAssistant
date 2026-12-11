@@ -78,7 +78,7 @@ select = [
     "E",    # Pycodestyle errors (style issues)
     "W",    # Pycodestyle warnings (style issues)
     "C90",  # McCabe – complexity metric for functions
-    # "I",    # isort – import ordering checks
+    "I",    # isort – import ordering checks
     # "N",    # PEP8 Naming – naming conventions
     "D",    # Pydocstyle – docstring formatting
     "UP",   # Pyupgrade – upgrades syntax to newer Python versions

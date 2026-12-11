@@ -2,8 +2,8 @@ import sys
 import threading
 from queue import Queue
 
-from util.database import AudioSettings
 from util.custom_typings import AudioInputDevice
+from util.database import AudioSettings
 
 
 def get_audio_inputs_sc() -> tuple:

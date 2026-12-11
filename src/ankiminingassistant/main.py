@@ -1,82 +1,81 @@
 import sys
-from  pathlib import Path
+from datetime import datetime
+from pathlib import Path
+from time import sleep
+from typing import TYPE_CHECKING
 
 if (main_path := Path(__file__).parent.resolve()) not in sys.path:
     sys.path.insert(0, str(main_path))
     # print(*sys.path, sep="\n")
 
-from datetime import datetime
-from time import sleep
-
-from PySide6.QtGui import (
-    QFont,
-    QIcon,
-    QPalette,
-    QMouseEvent,
-)
 from PySide6.QtCore import (
     # QCoreApplication,
     QItemSelectionModel,
+    QObject,
+    QRunnable,
+    QSignalBlocker,
     QSize,
     Qt,
     QThreadPool,
-    QRunnable,
     QTimer,
-    Slot,
-    QObject,
     Signal,
-    QSignalBlocker,
+    Slot,
+)
+from PySide6.QtGui import (
+    QFont,
+    QIcon,
+    QMouseEvent,
+    QPalette,
 )
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
-    QDialog,
-    QToolButton,
-    QWidget,
     QCheckBox,
     QComboBox,
+    QDialog,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
     QLabel,
     QListWidget,
     QMainWindow,
-    QVBoxLayout,
-    QHBoxLayout,
     QPushButton,
-    QAbstractItemView,
-    QSlider,
     QSizePolicy,
+    QSlider,
     QStatusBar,
-    QGroupBox,
-    QGridLayout,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
 )
-
 from util import anki
-
 from util.database import (
-    settings,
-    imagedb,
     audiodb,
+    imagedb,
     linedb,
     sessionsdb,
+    settings,
 )
-
 from util.platform_util import (
-    getAllApps,
-    getAppWindows,
-    platform,
-    is_wayland,
     config_path,
     # Window,
+    getAllApps,
+    getAppWindows,
+    is_wayland,
+    platform,
 )
 
 if platform == "darwin":
     from util.AggregateDevice import createAggregateDevice, destroyAggregateDevice
 
-from util import sockets as util_sockets
-from util import audio
-from util import screenshot
-
+from UI.custom_widgets import CalibrationDialog, RegionSelect
+from UI.custom_widgets.confirmation_dialog import (
+    AlertDialog,
+    NotePreviewDialog,
+    SelectLineDialog,
+)
 from UI.settings_gui import SettingsWindow
-
-from UI.custom_widgets.confirmation_dialog import NotePreviewDialog, AlertDialog, SelectLineDialog
+from util import audio, screenshot
+from util import sockets as util_sockets
 
 if platform in ["win32", "darwin"]:
     from util.audio.player_sd import PlayerWorkerSD
@@ -85,9 +84,6 @@ else:
     from util.audio.player_sc import PlayerWorkerSC
     PlayerWorker = PlayerWorkerSC
 
-from UI.custom_widgets import RegionSelect, CalibrationDialog
-
-from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from util.custom_typings import Session, SessionKeysBool
 
@@ -134,7 +130,7 @@ def _stopMonitoring() -> None:
 
 
 if is_wayland:
-    from util.platform_util import start_screencapture, stop_screencapture, set_sources
+    from util.platform_util import set_sources, start_screencapture, stop_screencapture
     def startMonitoring(audio_input) -> None:
         src_type = "MONITOR" if sessionsdb.current_session["use_screen_region"] else "WINDOW"
         start_screencapture(src_type=src_type)

@@ -3,6 +3,7 @@ from PySide6.QtCore import (
     Signal,
 )
 
+
 class PlayerSignals(QObject):
 
     cursor_update = Signal(int)
