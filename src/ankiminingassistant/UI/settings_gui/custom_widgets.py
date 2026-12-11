@@ -60,6 +60,7 @@ class SettingsPage(QWidget):
         self.scroll_area.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll_area.setWidgetResizable(True)
+        # self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll_area.setWidget(self.scroll_content)
 
         self.outside_layout = QVBoxLayout()
@@ -67,3 +68,6 @@ class SettingsPage(QWidget):
         self.outside_layout.addWidget(self.scroll_area)
 
         self.setLayout(self.outside_layout)
+
+    def add_vscrollbar_to_minwidth(self):
+        self.scroll_area.setMinimumWidth(self.main_layout.minimumSize().width() + self.scroll_area.verticalScrollBar().sizeHint().width())

@@ -39,16 +39,21 @@ class SettingsWindow(QWidget):
         self.stacked_widget = QStackedWidget()
 
         self.general_page = GeneralPage()
+        self.general_page.add_vscrollbar_to_minwidth()
         self.stacked_widget.addWidget(self.general_page)
 
         self.anki_page = AnkiPage()
+        self.anki_page.add_vscrollbar_to_minwidth()
         self.stacked_widget.addWidget(self.anki_page)
 
         self.audio_page = AudioPage()
+        self.audio_page.add_vscrollbar_to_minwidth()
         self.stacked_widget.addWidget(self.audio_page)
 
         self.image_page = ImagePage()
+        self.image_page.add_vscrollbar_to_minwidth()
         self.stacked_widget.addWidget(self.image_page)
+
         # background-color:rgb(57, 57, 57);
         self.sidebar = QGroupBox()
         # rgb(91, 91, 91)

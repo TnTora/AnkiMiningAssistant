@@ -87,7 +87,7 @@ class NoteTypesForm(QWidget):
 
         self.setLayout(self.notes_form)
 
-    def remove_note_slot_gen(self, note: str) -> None:
+    def remove_note_slot_gen(self, note: str):
         @Slot()
         def remove_note():
             row = self.note_types_dict.pop(note)
