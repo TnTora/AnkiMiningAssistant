@@ -1,20 +1,19 @@
-import websockets
-import threading
 import asyncio
 import json
-from datetime import datetime, timedelta
-from collections import deque
-
-from collections.abc import Iterator
-
-from PySide6.QtCore import Signal, QObject
-import shiboken6
-
-from util.screenshot import _take_screenshot
-from util.database import GeneralSettings, linedb
-from util import audio
-
 import logging
+import threading
+from collections import deque
+from collections.abc import Iterator
+from datetime import datetime, timedelta
+
+import shiboken6
+import websockets
+from PySide6.QtCore import QObject, Signal
+
+from util import audio, database
+from util.database import GeneralSettings, linedb
+from util.screenshot import _take_screenshot
+from util.shared import RecordingContext
 
 logger = logging.getLogger("app_logger")
 
@@ -52,11 +51,8 @@ class LineStored:
 
 class LinesTempStorage:
 
-    last_active_date = None
-    storage_time_limit = GeneralSettings.storage_time_limit
-
     def __init__(self) -> None:
-        self.deque = deque()
+        self.deque: deque[LineStored] = deque()
         self.load_from_db()
 
     def load_from_db(self) -> None:
@@ -65,16 +61,17 @@ class LinesTempStorage:
 
     def append(self, x: LineStored) -> None:
         self.deque.append(x)
+        if database.db_update_manager:
+            database.db_update_manager.put(("lines", x))
         self.trim_extra()
         socket_signals.line_received.emit(x)
 
     def trim_extra(self) -> None:
-        last_active_date = LinesTempStorage.last_active_date or datetime.now()
+        last_active_date = RecordingContext.last_active_date or datetime.now()
         # print(f"{last_active_date = }")
+        threshold = last_active_date - RecordingContext.total_offset - GeneralSettings.storage_time_limit
         while self.deque:
-            offset = audio.AudioBuffer.get_timing_adjustment(last_active_date, self.deque[0].time) or timedelta(seconds=0)
-            # print(f"{self.deque[0].time = }\n{offset = }\n{last_active_date - self.deque[0].time - offset = }")
-            if last_active_date - self.deque[0].time - offset > self.storage_time_limit:
+            if self.deque[0].time < threshold:
                 self.deque.popleft()
             else:
                 break
