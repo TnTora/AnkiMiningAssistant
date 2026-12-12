@@ -107,6 +107,7 @@ class WebsocketManagerThread(threading.Thread):
         self._event = threading.Event()
         self.main_task: asyncio.Task | None = None
         self.tasks: list[asyncio.Task] = []
+        self.ss_tasks: deque[asyncio.Task] = deque(maxlen=10)
         self.ws_port = ws_port
         self.unsent_text = []
         self.listen_urls: list[str] = listen_urls if listen_urls is not None else []
@@ -216,7 +217,7 @@ class WebsocketManagerThread(threading.Thread):
                     if audio.record_audio_buffer:
                         audio.record_audio_buffer.resume_recording()
                     ss_task = asyncio.create_task(asyncio.to_thread(_take_screenshot, line_time, wait_sec=0.2))
-                    self.tasks.append(ss_task)
+                    self.ss_tasks.append(ss_task)
 
     async def new_listener(self, url: str) -> None:
         is_Luna = False
