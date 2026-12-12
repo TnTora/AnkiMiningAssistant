@@ -113,7 +113,11 @@ jobs:
         run: pip install pip-licenses
 
       - name: Generate THIRDPARTY_LICENSES FILE
-        run: pip-licenses --format=plain-vertical --with-license-file --no-license-path --output-file=THIRDPARTY_LICENSES.txt --ignore-packages zstandard Nuitka ordered-set
+        run: |
+          pip-licenses --format=plain \
+          --with-license-files --with-legacy-files --without-license-paths \
+          --output-file=THIRDPARTY_LICENSES.txt \
+          --ignore-packages zstandard Nuitka ordered-set AnkiMiningAssistant
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v7
