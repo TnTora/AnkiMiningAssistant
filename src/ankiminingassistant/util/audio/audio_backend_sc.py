@@ -5,6 +5,12 @@ from queue import Queue
 from util.custom_typings import AudioInputDevice
 from util.database import AudioSettings
 
+if sys.platform == "darwin":
+    # Until loopback support on macOS is officially added to SoundCard, suppress the warning.
+    # Loopback recording is added to this app by manually creating an aggregate device using taps in AggregateDevice.py
+    import warnings
+    warnings.filterwarnings("ignore", "macOS does not support loopback recording functionality")
+
 
 def get_audio_inputs_sc() -> tuple:
     # import soundcard here to avoid initializing thread to MTA on Windows
