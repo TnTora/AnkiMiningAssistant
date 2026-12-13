@@ -89,7 +89,7 @@ class RegionSelect(QWidget):
         # if sys.platform != "darwin":
         #     coords = tuple(int(a*self.pixel_ratio) for a in coords)
         # print(f"{self.pixel_ratio = }; {coords = }")
-        # sessionsdb.current_session["screen_region"] = coords  # ty:ignore[invalid-assignment]
+        # sessionsdb.current_session["screen_region"] = coords
         sessionsdb.update_session(
             settings.general.last_session,
             "screen_region",

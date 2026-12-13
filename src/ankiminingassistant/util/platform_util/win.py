@@ -1,14 +1,14 @@
 import ctypes
+from io import BytesIO
+from math import sqrt
+from typing import TYPE_CHECKING
+
+import win32con
 import win32gui
 import win32process
-import win32con
+from PIL import ImageGrab
 from win32com.client import GetObject
 
-from io import BytesIO
-from PIL import ImageGrab
-from math import sqrt
-
-from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from os import PathLike
 

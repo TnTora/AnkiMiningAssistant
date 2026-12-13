@@ -1,40 +1,36 @@
-from PySide6.QtCore import (
-    Qt,
-    Signal,
-    QObject,
-    Slot,
-    QSize,
-    QRect,
-    QPoint,
-    QThreadPool,
-    QRunnable,
-)
-
-from PySide6.QtGui import (
-    QGuiApplication,
-    QPixmap,
-    QColor,
-)
-
-from PySide6.QtWidgets import (
-    QWidget,
-    QLabel,
-    QPushButton,
-    QHBoxLayout,
-    QVBoxLayout,
-    QSpinBox,
-    QDoubleSpinBox,
-    QSizePolicy,
-    QStackedLayout,
-)
-
 from PIL import Image
 from PIL.ImageQt import ImageQt
-from time import sleep
-
-from util.platform_util import capture_screenshot, is_wayland
-from .RegionSelect import RegionSelect
+from PySide6.QtCore import (
+    QObject,
+    QPoint,
+    QRect,
+    QRunnable,
+    QSize,
+    Qt,
+    QThreadPool,
+    Signal,
+    Slot,
+)
+from PySide6.QtGui import (
+    QColor,
+    QGuiApplication,
+    QPixmap,
+)
+from PySide6.QtWidgets import (
+    QDoubleSpinBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QSpinBox,
+    QStackedLayout,
+    QVBoxLayout,
+    QWidget,
+)
 from util.database import settings
+from util.platform_util import capture_screenshot, is_wayland
+
+from .RegionSelect import RegionSelect
 
 
 class ManualSelection(RegionSelect):
@@ -56,6 +52,10 @@ class ManualSelection(RegionSelect):
     def save_selection(self):
         coords = self.selection.normalized().getCoords()
         img_bytesIO = capture_screenshot(img_format="PNG", max_resolution="")
+
+        if img_bytesIO is None:
+            # TODO: inform user
+            return
 
         self.offsets_widget.img = Image.open(img_bytesIO).resize((self.screen_geometry.width(), self.screen_geometry.height()))
         self.offsets_widget.coords = coords  # ty:ignore[invalid-assignment]
@@ -86,6 +86,9 @@ class ScreenshotWorker(QRunnable):
         screen_region = self.widget.get_screen_region()
         # print(f"{screen_region = }")
         img_bytesIO = capture_screenshot(None, None, screen_region, img_format="PNG", max_resolution="")
+        if img_bytesIO is None:
+            # TODO: inform user
+            return
         with Image.open(img_bytesIO) as img:
             # print(f"{img.size = }")
             qimg = ImageQt(img)
@@ -348,6 +351,11 @@ class CalibrationDialog(QWidget):
 
     def update_pixmap(self, screen_region: tuple, label_widget: QLabel, scale_width: int | None = None):
         img_bytesIO = capture_screenshot(None, None, screen_region, img_format="PNG")
+
+        if img_bytesIO is None:
+            # TODO: inform user
+            return
+
         with Image.open(img_bytesIO) as img:
             qimg = ImageQt(img)
             img_pixmap = QPixmap.fromImage(qimg)

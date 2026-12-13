@@ -1,25 +1,25 @@
 from PySide6.QtCore import (
     QSize,
     Qt,
-    Slot,
     Signal,
+    Slot,
 )
 from PySide6.QtWidgets import (
-    QFormLayout,
-    QGridLayout,
-    QLineEdit,
-    QToolButton,
-    QWidget,
-    QLabel,
-    QVBoxLayout,
-    QSizePolicy,
-    QSpinBox,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
+    QFormLayout,
+    QGridLayout,
+    QLabel,
+    QLineEdit,
+    QSizePolicy,
+    QSpinBox,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
 )
-
 from util.database import settings
+
 from .custom_widgets import SettingItem, SettingsPage
 
 
@@ -73,7 +73,7 @@ class WebsocketListenersForm(QWidget):
         new_button.setMinimumSize(QSize(23, 22))
         new_button.clicked.connect(self.remove_listen_url_slot_gen(new_url))
         self.urls_form.takeRow(self.add_url_button)
-        self.listen_urls[new_url] = [new_line_edit, new_button]
+        self.listen_urls[new_url] = (new_line_edit, new_button)
         self.urls_form.addRow(new_line_edit, new_button)
         self.new_url_edit.setText("")
         self.urls_form.addRow(self.new_url_edit, self.add_url_button)

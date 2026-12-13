@@ -321,7 +321,7 @@ def note_update_confirmation(images: list, selected_line: dict, next_line_time: 
         buffer_copy: deque[audio.AudioInterval] | None = line_audio[0]
         audio_interval = line_audio[1:]
 
-    line_update = selected_line["line"].text.replace(AnkiContext.last_note.SentenceClean, AnkiContext.last_note.Sentence)  # ty:ignore[possibly-missing-attribute]
+    line_update = selected_line["line"].text.replace(AnkiContext.last_note.SentenceClean, AnkiContext.last_note.Sentence)  # ty:ignore[unresolved-attribute]
 
     anki_signals.note_update_confirm.emit(images, buffer_copy, audio_interval, line_update)
     res = anki_signals.wait_result()

@@ -1,3 +1,8 @@
+import sys
+from typing import TYPE_CHECKING
+
+from PIL import Image
+from PIL.ImageQt import ImageQt
 from PySide6.QtCore import (
     Qt,
     Signal,
@@ -12,34 +17,24 @@ from PySide6.QtGui import (
     QPixmap,
 )
 from PySide6.QtWidgets import (
-    QFrame,
-    QListWidget,
-    QScrollArea,
-    QSpacerItem,
-    QTextEdit,
-    QWidget,
-    QLabel,
-    QVBoxLayout,
-    QHBoxLayout,
-    QPushButton,
     QDialog,
     QDialogButtonBox,
-    QSlider,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QPushButton,
+    QScrollArea,
     QSizePolicy,
+    QSlider,
+    QSpacerItem,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
 )
-
-import sys
-from PIL import Image
-from PIL.ImageQt import ImageQt
+from util.audio import AudioInterval, PlayerState
 
 from .audio_bar import AudioBar
-
-from typing import TYPE_CHECKING
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-    from util.screenshot import ImageStored
-
-from util.audio import AudioInterval, PlayerState
 
 if sys.platform in ["win32", "darwin"]:
     from util.audio.player_sd import PlayerWorkerSD
@@ -47,6 +42,11 @@ if sys.platform in ["win32", "darwin"]:
 else:
     from util.audio.player_sc import PlayerWorkerSC
     PlayerWorker = PlayerWorkerSC
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from util.screenshot import ImageStored
 
 
 class AlertDialog(QDialog):
@@ -381,7 +381,7 @@ class NotePreviewDialog(QDialog):
         self.thumbnails[self.selected_img_idx].setSelected(False)
         self.selected_img_idx = i
         self.thumbnails[self.selected_img_idx].setSelected(True)
-        self.curr_img.setImage(self.imgs[i].img_bytesIO)  # ty:ignore[non-subscriptable]
+        self.curr_img.setImage(self.imgs[i].img_bytesIO)  # ty:ignore[not-subscriptable]
 
     def playAudio(self) -> None:
         if self.player_state.playing:
@@ -430,7 +430,7 @@ class NotePreviewDialog(QDialog):
 
     @Slot()
     def reset_selection(self) -> None:
-        self.audio_bar.setRange(*self.audio_range)
+        self.audio_bar.setRange(*self.audio_range)  # ty:ignore[not-iterable]
         self.scroll_audio.ensureVisible(int(self.audio_bar.left_handle_x)+200, 0)
 
     def getValues(self):

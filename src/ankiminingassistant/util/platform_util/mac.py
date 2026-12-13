@@ -1,37 +1,36 @@
-# ty: ignore[missing-module-member]
-# ty: ignore[missing-attribute]
+# ty: ignore[unresolved-import]
+# ty: ignore[unresolved-attribute]
+
+import threading
+from io import BytesIO
+from math import sqrt
+from time import sleep
+from typing import TYPE_CHECKING
 
 import Quartz
-# import ApplicationServices
-# import ScriptingBridge
 from AppKit import (
+    CGPoint,
+    CGRect,
+    CGSize,
     NSAutoreleasePool,
-    NSRunLoop,
-    NSDefaultRunLoopMode,
-    NSPredicate,
-    NSDictionary,
     NSBitmapImageFileTypePNG,
     NSBitmapImageRep,
-    NSWorkspace,
+    NSDefaultRunLoopMode,
+    NSDictionary,
+    NSPredicate,
+    NSRunLoop,
     NSRunningApplication,
-    CGRect,
-    CGPoint,
-    CGSize,
+    NSWorkspace,
 )
+from PIL import Image
 from ScreenCaptureKit import (
+    SCCaptureResolutionBest,
     SCContentFilter,
     SCScreenshotManager,
     SCShareableContent,
     SCStreamConfiguration,
-    SCCaptureResolutionBest,
 )
-import threading
-from time import sleep
-from io import BytesIO
-from PIL import Image
-from math import sqrt
 
-from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from os import PathLike
 

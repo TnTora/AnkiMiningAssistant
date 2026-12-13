@@ -22,6 +22,10 @@ if TYPE_CHECKING:
     from util.screenshot import ImageStored
     from util.sockets import LinesTempStorage, LineStored
 
+import logging
+
+logger = logging.getLogger("app_logger")
+
 config_base = getenv("APPDATA") or getenv("XDG_CONFIG_HOME") or "~/.config"
 config_path = Path(config_base).expanduser() / "AnkiMiningAssistant"
 config_path.mkdir(parents=True, exist_ok=True)
@@ -452,6 +456,7 @@ class SessionDB:
     def new_session(self, name: str, session: "Session") -> None:
         if name in self.sessions_dict:
             # TODO: inform user
+            logger.error("new_session: name '%s' already in use")
             return
         self.sessions_dict[name] = session
         with closing(sqlite3.connect(self.path)) as conn:
@@ -476,6 +481,7 @@ class SessionDB:
             return
         if new_name in self.sessions_dict:
             msg = f"Failed to rename session: '{new_name}' is already in use"
+            logger.error(msg)
             raise ValueError(msg)
         self.sessions_dict[new_name] = self.sessions_dict.pop(old_name)
         with closing(sqlite3.connect(self.path)) as conn:
@@ -489,6 +495,10 @@ class SessionDB:
     def update_session(self, session_name: str , key: "SessionKeys", value: Any) -> None:
         session = self.sessions_dict[session_name]
 
+        if key not in session:
+            logger.error("key '%s' is not a valid SessionKey")
+            return
+
         if session[key] == value:
             return
 
@@ -501,7 +511,7 @@ class SessionDB:
                     UPDATE sessions
                     SET {key} = :value
                     WHERE name = :name;
-                """, {"name": session_name, "value": value})
+                """, {"name": session_name, "value": value})  # noqa: S608
 
 
 
@@ -539,7 +549,7 @@ class DBUpdateManager(threading.Thread):
     def update_dbs(self) -> None:
         last_active_date = RecordingContext.last_active_date or datetime.now()
         start_time = last_active_date - RecordingContext.total_offset - GeneralSettings.storage_time_limit
-        print(f"Updating DB: {start_time = }, {start_time.timestamp()}\n{RecordingContext.total_offset = }, {last_active_date = }")
+        logger.debug("Updating DB: threshold=%s, total_offset = %s, last_active_date = %s", start_time, RecordingContext.total_offset, last_active_date)
         self.audio_buffer.trim_inactive_intervals(start_time)
         with closing(sqlite3.connect(self.db_path)) as conn:
             with conn:

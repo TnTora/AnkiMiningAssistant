@@ -988,6 +988,10 @@ class MainWindow(QMainWindow):
         if not self.av_monitoring:
             self.monitoring_button.setText("Stop Monitoring")
             self.av_monitoring = True
+
+            if self.player_state.playing and self.player:
+                self.player.stop()
+
             self.play_button.setDisabled(True)
             self.audio_input_select.setDisabled(True)
             self.screen_region_check.setDisabled(True)
