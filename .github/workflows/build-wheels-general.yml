@@ -2,7 +2,7 @@ name: Build Wheels
 
 on:
   pull_request:
-  workflow_dispatch: 
+  workflow_dispatch:
 
 jobs:
   build_generic_wheels:
@@ -27,7 +27,7 @@ jobs:
           name: wheel-general
           path: ./dist/*.whl
 
-  build_linux-wheels:
+  build-linux-wheels:
     name: Build linux wheels
     strategy:
       matrix:
