@@ -99,7 +99,7 @@ jobs:
           report: compilation-report.xml
           output-dir: build
           output-file: AnkiMiningAssistant
-          mingw64: true
+          # mingw64: true
           nofollow-import-to: sympy
           deployment: true
           # low-memory: true
