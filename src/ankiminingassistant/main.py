@@ -1098,9 +1098,13 @@ def main() -> None:
 
     if platform == "darwin":
         aggr_id, tap_id = createAggregateDevice(private=True)
+        app_icon = QIcon(str(main_path / "assets/pyside_app_icon_512_mac.png"))
+    else:
+        app_icon = QIcon(str(main_path / "assets/pyside_app_icon_512.png"))
 
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    app.setWindowIcon(app_icon)
     window = MainWindow()
     window.show()
 
