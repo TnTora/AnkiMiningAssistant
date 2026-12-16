@@ -1,19 +1,20 @@
 name: Build Wheels 
 
 on:
+  pull_request:
   workflow_dispatch: 
 
 jobs:
-  build_wheels:
-    name: Build wheels
+  build_generic_wheels:
+    name: Build generic wheels
     runs-on: windows-latest
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
+          python-version: '3.13'
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
@@ -21,7 +22,34 @@ jobs:
       - name: Build wheels
         run: uv build --wheel
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wheel-general
           path: ./dist/*.whl
+
+  build_linux-wheels:
+    name: Build linux wheels
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+
+    runs-on: ${{ matrix.runner }}
+    
+    steps:
+       uses: actions/checkout@v6
+
+      - name: Build wheels
+        uses: pypa/cibuildwheel@v4.4.0
+        env:
+          CIBW_ARCHS_LINUX: ${{ matrix.arch }}
+
+      - name: Save wheels
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-wheels-${{ matrix.arch }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
