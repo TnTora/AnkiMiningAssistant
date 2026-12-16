@@ -1,7 +1,6 @@
 name: Compile Deployment Version
 
 on:
-  pull_request:
   workflow_dispatch:
 
 jobs:
