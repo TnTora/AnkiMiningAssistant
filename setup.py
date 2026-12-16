@@ -1,28 +1,37 @@
-from setuptools import Extension, setup
 import sys
 
+from setuptools import Extension, setup
+
 if sys.platform == "linux":
+    import shlex
     import subprocess
-    pkg_config = subprocess.run(["pkg-config", "--cflags", "--libs", "libpipewire-0.3"], capture_output=True, check=True)
 
-    output = (temp for temp in pkg_config.stdout.decode().split(" "))
-    inc_dirs = []
-    extra_args = ["-fPIC"]
+    cflags = shlex.split(
+    subprocess.check_output(
+            ["pkg-config", "--cflags", "libpipewire-0.3"],
+            text=True,
+        )
+    )
+    libs = shlex.split(
+        subprocess.check_output(
+            ["pkg-config", "--libs", "libpipewire-0.3"],
+            text=True,
+        )
+    )
 
-    for opt in output:
-        if opt.startswith("-I"):
-            inc_dirs.append(opt[2:])
-        elif opt.startswith("-"):
-            extra_args.append(opt)
+    include_dirs = [flag[2:] for flag in cflags if flag.startswith("-I")]
+    compile_args = [flag for flag in cflags if not flag.startswith("-I")]
+
+    print(f"{include_dirs = }, {compile_args = }, {libs = }")
 
     setup(
         ext_modules=[
             Extension(
                 name="pipewire_util",
                 sources = ["lib/pipewire_util.c"],
-                include_dirs = inc_dirs,
-                extra_compile_args = extra_args,
-                libraries = ["pipewire-0.3"]
+                include_dirs = include_dirs,
+                extra_compile_args=compile_args,
+                extra_link_args=libs,
             ),
         ]
     )

@@ -2,6 +2,7 @@
 #include <Python.h>
 
 #include <spa/param/video/format-utils.h>
+#include <spa/param/video/raw-types.h>
 #include <spa/debug/types.h>
 #include <spa/param/video/type-info.h>
 
@@ -9,6 +10,7 @@
 
 #include <string.h>
 #include <stdlib.h>
+#include <stdbool.h>
  
 /* [roundtrip] */
 struct roundtrip_data {
@@ -131,10 +133,11 @@ static PyObject *method_get_serial(PyObject *self, PyObject *args)
         return PyLong_FromLong(obj_d.obj_id);
 }
 
-/* Get Object serial given node id */
+/* get frames from pipewire stream */
 
 struct data {
-        struct pw_main_loop *loop;
+        struct pw_thread_loop *thread_loop;
+        struct pw_loop *loop;
         struct pw_stream *stream;
  
         struct spa_video_info format;
@@ -144,9 +147,9 @@ struct data {
 struct data shared_data = { 0, };
 
 static PyObject *method_get_curr_frame(PyObject *self, PyObject *args) {
-        if (!PyArg_ParseTuple(args, "", NULL)) {
-                return NULL;
-        }
+        // if (!PyArg_ParseTuple(args, "", NULL)) {
+        //         return NULL;
+        // }
         
         int w = shared_data.format.info.raw.size.width;
         int h = shared_data.format.info.raw.size.height;
@@ -160,19 +163,33 @@ static PyObject *method_get_curr_frame(PyObject *self, PyObject *args) {
           bytes = PyBytes_FromStringAndSize(shared_data.curr_frame.data, shared_data.curr_frame.chunk->size);
         }
 
-        return Py_BuildValue("{s:i,s:i,s:O}", "width", w, "height", h, "data", bytes);
+        return Py_BuildValue("{s:i,s:i,s:O}", 
+                                "width", w, 
+                                "height", h, 
+                                "data", bytes);
 }
 
-static PyObject *method_stop_stream(PyObject *self, PyObject *args) {
-        if (!PyArg_ParseTuple(args, "", NULL)) {
-                return NULL;
+static void stop_stream() {
+        if (shared_data.thread_loop == NULL) {
+                return;
         }
-        if (shared_data.loop == NULL) {
-                return NULL;
-        }
-        pw_main_loop_quit(shared_data.loop);
+
+        pw_thread_loop_lock(shared_data.thread_loop);
+        pw_stream_destroy(shared_data.stream);
+        pw_thread_loop_unlock(shared_data.thread_loop);
+        pw_thread_loop_destroy(shared_data.thread_loop);
+        pw_deinit();
+        
+        shared_data.thread_loop = NULL;
+        shared_data.loop = NULL;
+        shared_data.stream = NULL;
+        shared_data.curr_frame.data = NULL;
+}
+
+static PyObject *method_stop_stream(PyObject *self, PyObject *noargs) {
+        // if (!PyArg_ParseTuple(args, "", NULL)) return NULL;
+        stop_stream();
         Py_RETURN_NONE;
-        //return PyLong_FromLong(0);
 }
 
 static void on_process(void *userdata)
@@ -187,10 +204,12 @@ static void on_process(void *userdata)
         }
  
         buf = b->buffer;
-        if (buf->datas[0].data == NULL)
-                return;
+        if (buf->datas[0].data == NULL) {
+                printf("No data in buffer\n");
+        } else {
+                data->curr_frame = buf->datas[0];
+        }
 
-        data->curr_frame = buf->datas[0];
         // printf("got a frame of size %d\n", buf->datas[0].chunk->size);
         // printf("got bytes: %s\n", (char *) buf->datas[0].data);
  
@@ -217,13 +236,16 @@ static void on_param_changed(void *userdata, uint32_t id, const struct spa_pod *
                 return;
  
         printf("got video format:\n");
-        printf("  format: %d (%s)\n", data->format.info.raw.format,
+        printf("  format: %d (%s), short: %s\n", data->format.info.raw.format,
                         spa_debug_type_find_name(spa_type_video_format,
-                                data->format.info.raw.format));
+                                data->format.info.raw.format),
+                        spa_type_video_format_to_short_name(data->format.info.raw.format));
         printf("  size: %dx%d\n", data->format.info.raw.size.width,
                         data->format.info.raw.size.height);
         printf("  framerate: %d/%d\n", data->format.info.raw.framerate.num,
                         data->format.info.raw.framerate.denom);
+
+        pw_thread_loop_signal(data->thread_loop, false);
 }
 
 static const struct pw_stream_events stream_events = {
@@ -251,9 +273,12 @@ static PyObject *method_start_stream(PyObject *self, PyObject *args)
         struct pw_properties *props;
  
         pw_init(NULL, NULL);
- 
-        shared_data.loop = pw_main_loop_new(NULL);
- 
+        
+        shared_data.thread_loop = pw_thread_loop_new("screencast-monitor", NULL);
+        shared_data.loop = pw_thread_loop_get_loop(shared_data.thread_loop);
+
+        // pw_thread_loop_lock(shared_data.thread_loop);
+
         props = pw_properties_new(PW_KEY_MEDIA_TYPE, "Video",
                         PW_KEY_MEDIA_CATEGORY, "Capture",
                         PW_KEY_MEDIA_ROLE, "Screen",
@@ -261,7 +286,7 @@ static PyObject *method_start_stream(PyObject *self, PyObject *args)
                         NULL);
  
         shared_data.stream = pw_stream_new_simple(
-                        pw_main_loop_get_loop(shared_data.loop),
+                        shared_data.loop,
                         "video-capture",
                         props,
                         &stream_events,
@@ -295,25 +320,34 @@ static PyObject *method_start_stream(PyObject *self, PyObject *args)
                           PW_STREAM_FLAG_MAP_BUFFERS,
                           params, 1);
  
-        Py_BEGIN_ALLOW_THREADS
-        pw_main_loop_run(shared_data.loop);
-        Py_END_ALLOW_THREADS
- 
-        pw_stream_destroy(shared_data.stream);
-        pw_main_loop_destroy(shared_data.loop);
+        // pw_thread_loop_unlock(shared_data.thread_loop);
+        pw_thread_loop_start(shared_data.thread_loop);
         
-        shared_data.curr_frame.data = NULL;
+
+        // Wait to get the format
+        pw_thread_loop_lock(shared_data.thread_loop);
+        int res = pw_thread_loop_timed_wait(shared_data.thread_loop, 5);
+        pw_thread_loop_unlock(shared_data.thread_loop);
+
+        // printf("res: %d\n", res);
+        if (res != 0) {
+                stop_stream();
+                return NULL;
+        }
+
+        const char *short_format = spa_type_video_format_to_short_name(shared_data.format.info.raw.format);
+        // printf("Format: %s\n", short_format);
  
-        //return PyLong_FromLong(0);
-        Py_RETURN_NONE;
+        return PyUnicode_FromString(short_format);
+        // Py_RETURN_NONE;
 }
 
 // Python module definition
 
 static PyMethodDef PipewireMethods[] = {
         {"get_obj_serial", method_get_serial, METH_VARARGS, "Get pipewire object serial given a node id"},
-        {"get_curr_frame", method_get_curr_frame, METH_VARARGS, "Get current frame from stream"},
-        {"stop_stream", method_stop_stream, METH_VARARGS, "Stop pipewire stream"},
+        {"get_curr_frame", method_get_curr_frame, METH_NOARGS, "Get current frame from stream"},
+        {"stop_stream", method_stop_stream, METH_NOARGS, "Stop pipewire stream"},
         {"start_stream", method_start_stream, METH_VARARGS, "Start pipewire stream"},
         {NULL, NULL, 0, NULL}
 };

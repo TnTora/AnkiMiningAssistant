@@ -57,7 +57,7 @@ def check_available(portal: str) -> bool:
             with open_dbus_connection(bus="SESSION") as connection:
               reply = connection.send_and_get_reply(message, timeout=3)
         except TimeoutError:
-            print("Portal introspection timed out")
+            logger.exception("Portal introspection timed out")
             available = False
         else:
             xml = reply.body[0]
@@ -66,7 +66,10 @@ def check_available(portal: str) -> bool:
                 node.get("name") == portal
                 for node in root.findall("interface")
             )
-            print(f"{portal} available" if available else f"{portal} unavailable")
+            if available:
+                logger.info("%s available", portal)
+            else:
+                logger.error("%s unavailable", portal)
 
         return available
 
@@ -316,13 +319,15 @@ class PipewireStream(threading.Thread):
         self.width, self.height = 0, 0
         self.loop = None
         self.node_serial = node_serial
+        self.video_format: str | None = None
         self.curr_frame = None
 
     def stop_loop(self):
         pipewire_util.stop_stream()
 
     def run(self) -> None:
-        pipewire_util.start_stream(str(self.node_serial))
+        self.video_format = pipewire_util.start_stream(str(self.node_serial)).upper()
+        logger.info("Stream video format: %s", self.video_format)
 
 
 # --------- function called from util.screenshot --------------
@@ -342,15 +347,17 @@ def capture_screenshot(save_path: os.PathLike | str | None = None, win = None, s
         curr_frame = pipewire_util.get_curr_frame()
 
         if not curr_frame["data"]:
-            print("No Frame available")
+            logger.debug("No Frame available")
             return None
+
+        stream_format = pipewire_stream.video_format or "BGRX"  # ty: ignore[missing-union-attribute]
 
         img = Image.frombytes(
             "RGB",
             (curr_frame["width"], curr_frame["height"]),
             curr_frame["data"],
             "raw",
-            "BGRX"
+            stream_format
         )
     else:
         return None
