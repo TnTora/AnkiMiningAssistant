@@ -1,10 +1,12 @@
-import sounddevice as sd
 import threading
 from queue import Queue
-from util.database import AudioSettings
-from util.custom_typings import AudioInputDevice
-
 from typing import TYPE_CHECKING
+
+import sounddevice as sd
+
+from util.custom_typings import AudioInputDevice
+from util.database import AudioSettings
+
 if TYPE_CHECKING:
     import numpy as np
 

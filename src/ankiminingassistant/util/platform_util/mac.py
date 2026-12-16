@@ -1,5 +1,5 @@
-# ty: ignore[unresolved-import]
-# ty: ignore[unresolved-attribute]
+# ty: ignore[missing-module-member]
+# ty: ignore[missing-attribute]
 
 import threading
 from io import BytesIO
