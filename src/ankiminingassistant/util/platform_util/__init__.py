@@ -1,6 +1,6 @@
 import sys
-from pathlib import Path
 from os import getenv
+from pathlib import Path
 
 platform = sys.platform
 is_wayland = False

@@ -1,14 +1,17 @@
+from threading import Event, Thread
+from typing import TYPE_CHECKING
+
 import sounddevice as sd
-from threading import Thread, Event
+
+from util.database import settings
 
 from . import audio
 from .shared_components import PlayerSignals, PlayerState
-from util.database import settings
 
-from typing import TYPE_CHECKING
 if TYPE_CHECKING:
-    import numpy as np
     from collections.abc import Sequence
+
+    import numpy as np
 
 
 class PlayerWorkerSD(Thread):

@@ -1,21 +1,21 @@
+import sys
+
 from PySide6.QtCore import (
+    QPoint,
+    QRect,
     QSize,
     Qt,
-    QRect,
-    QPoint,
     Signal,
 )
-from PySide6.QtGui import QGuiApplication, QPainter, QColor, QPen, QBrush
+from PySide6.QtGui import QBrush, QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (
-    QWidget,
-    QLabel,
     QHBoxLayout,
-    QSizePolicy,
+    QLabel,
     QPushButton,
+    QSizePolicy,
+    QWidget,
 )
-
-import sys
-from util.database import sessionsdb
+from util.database import sessionsdb, settings
 
 
 class RegionSelect(QWidget):
@@ -89,7 +89,12 @@ class RegionSelect(QWidget):
         # if sys.platform != "darwin":
         #     coords = tuple(int(a*self.pixel_ratio) for a in coords)
         # print(f"{self.pixel_ratio = }; {coords = }")
-        sessionsdb.current_session["screen_region"] = coords  # ty:ignore[invalid-assignment]
+        # sessionsdb.current_session["screen_region"] = coords
+        sessionsdb.update_session(
+            settings.general.last_session,
+            "screen_region",
+            coords
+        )
         self.close()
 
     def adjust_selection_box(self):

@@ -1,8 +1,8 @@
-from math import ceil, floor
-import numpy as np
 from collections.abc import Sequence
 from itertools import islice
+from math import ceil, floor
 
+import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
@@ -10,19 +10,16 @@ from PySide6.QtGui import (
     QFont,
     QFontMetrics,
     QMouseEvent,
-    QPaintEvent,
     QPainter,
+    QPaintEvent,
     QPen,
 )
 from PySide6.QtWidgets import (
     QApplication,
     QWidget,
 )
-
 from util import audio
 from util.database import settings
-
-from time import perf_counter
 
 
 def calculate_rms(a):

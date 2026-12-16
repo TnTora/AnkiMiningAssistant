@@ -4,20 +4,20 @@ from PySide6.QtCore import (
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QFrame,
     QGridLayout,
-    QScrollArea,
-    QWidget,
     QLabel,
-    QVBoxLayout,
+    QLineEdit,
+    QScrollArea,
     QSizePolicy,
     QSpinBox,
-    QLineEdit,
-    QDoubleSpinBox,
+    QVBoxLayout,
+    QWidget,
 )
-
 from util.audio import get_audio_inputs
 from util.database import settings
+
 from .custom_widgets import SettingItem, SettingsPage
 
 

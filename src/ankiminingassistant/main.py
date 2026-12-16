@@ -1,82 +1,81 @@
 import sys
-from  pathlib import Path
+from datetime import datetime
+from pathlib import Path
+from time import sleep
+from typing import TYPE_CHECKING
 
 if (main_path := Path(__file__).parent.resolve()) not in sys.path:
     sys.path.insert(0, str(main_path))
     # print(*sys.path, sep="\n")
 
-from datetime import datetime
-from time import sleep
-
-from PySide6.QtGui import (
-    QFont,
-    QIcon,
-    QPalette,
-    QMouseEvent,
-)
 from PySide6.QtCore import (
     # QCoreApplication,
     QItemSelectionModel,
+    QObject,
+    QRunnable,
+    QSignalBlocker,
     QSize,
     Qt,
     QThreadPool,
-    QRunnable,
     QTimer,
-    Slot,
-    QObject,
     Signal,
-    QSignalBlocker,
+    Slot,
+)
+from PySide6.QtGui import (
+    QFont,
+    QIcon,
+    QMouseEvent,
+    QPalette,
 )
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
-    QDialog,
-    QToolButton,
-    QWidget,
     QCheckBox,
     QComboBox,
+    QDialog,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
     QLabel,
     QListWidget,
     QMainWindow,
-    QVBoxLayout,
-    QHBoxLayout,
     QPushButton,
-    QAbstractItemView,
-    QSlider,
     QSizePolicy,
+    QSlider,
     QStatusBar,
-    QGroupBox,
-    QGridLayout,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
 )
-
-from util import anki
-
+from UI.custom_widgets import CalibrationDialog, RegionSelect
+from UI.custom_widgets.confirmation_dialog import (
+    AlertDialog,
+    NotePreviewDialog,
+    SelectLineDialog,
+)
+from UI.settings_gui import SettingsWindow
+from util import anki, audio, database, screenshot
+from util import sockets as util_sockets
 from util.database import (
-    settings,
-    imagedb,
     audiodb,
+    imagedb,
     linedb,
     sessionsdb,
+    settings,
 )
-
 from util.platform_util import (
-    getAllApps,
-    getAppWindows,
-    platform,
-    is_wayland,
     config_path,
     # Window,
+    getAllApps,
+    getAppWindows,
+    is_wayland,
+    platform,
 )
 
 if platform == "darwin":
     from util.AggregateDevice import createAggregateDevice, destroyAggregateDevice
 
-from util import sockets as util_sockets
-from util import audio
-from util import screenshot
 
-from UI.settings_gui import SettingsWindow
-
-from UI.custom_widgets.confirmation_dialog import NotePreviewDialog, AlertDialog, SelectLineDialog
 
 if platform in ["win32", "darwin"]:
     from util.audio.player_sd import PlayerWorkerSD
@@ -85,9 +84,6 @@ else:
     from util.audio.player_sc import PlayerWorkerSC
     PlayerWorker = PlayerWorkerSC
 
-from UI.custom_widgets import RegionSelect, CalibrationDialog
-
-from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from util.custom_typings import Session, SessionKeysBool
 
@@ -113,6 +109,9 @@ logger.addHandler(ch)
 
 def _startMonitoring(audio_input) -> None:
 
+    database.db_update_manager = database.DBUpdateManager(database.database_path, audio.buffers["primary"])
+    database.db_update_manager.start()
+
     audio.record_audio_buffer = audio.recordAudioBuffer(audio_input)
     audio.record_audio_buffer.start()
 
@@ -132,9 +131,14 @@ def _stopMonitoring() -> None:
         screenshot.screenshot_manager.join()
         screenshot.screenshot_manager = None
 
+    if database.db_update_manager is not None:
+        database.db_update_manager.stop()
+        database.db_update_manager.join()
+        database.db_update_manager = None
+
 
 if is_wayland:
-    from util.platform_util import start_screencapture, stop_screencapture, set_sources
+    from util.platform_util import set_sources, start_screencapture, stop_screencapture
     def startMonitoring(audio_input) -> None:
         src_type = "MONITOR" if sessionsdb.current_session["use_screen_region"] else "WINDOW"
         start_screencapture(src_type=src_type)
@@ -221,8 +225,18 @@ class SessionComboBox(QComboBox):
         if new_name == settings.general.last_session:
             return
 
-        sessionsdb.sessions_dict[new_name] = sessionsdb.sessions_dict.pop(settings.general.last_session)
-        settings.general.last_session = new_name
+        try:
+            sessionsdb.rename_session(settings.general.last_session, new_name)
+        except ValueError:
+            # TODO: inform user
+            pass
+        else:
+            # settings.general.last_session = new_name
+            settings.update_option(
+                "general",
+                "last_session",
+                new_name
+            )
 
         with QSignalBlocker(self) as blocker:
             curr_idx = self.currentIndex()
@@ -768,7 +782,7 @@ class MainWindow(QMainWindow):
 
     def add_session(self) -> None:
         new_session_name = str(datetime.now())
-        sessionsdb.sessions_dict[new_session_name] = {
+        new_session: Session = {
             "AppName": "",
             "WindowTitle": "",
             "continuous_recording": settings.audio.continuous_recording,
@@ -778,12 +792,13 @@ class MainWindow(QMainWindow):
             "use_screen_region": False,
             "screen_region": (0, 0, 0, 0),
         }
+        sessionsdb.new_session(new_session_name, new_session)
         self.session_select.clear()
         self.session_select.addItems(list(sessionsdb.sessions_dict.keys()))
         self.session_select.setCurrentIndex(list(sessionsdb.sessions_dict.keys()).index(new_session_name))
 
     def del_session(self) -> None:
-        sessionsdb.sessions_dict.pop(self.session_select.currentText())
+        sessionsdb.delete_session(self.session_select.currentText())
         self.session_select.clear()
         self.session_select.addItems(list(sessionsdb.sessions_dict.keys()))
 
@@ -798,7 +813,12 @@ class MainWindow(QMainWindow):
             logger.info("Session change detected, pausing monitoring")
             self.toggleMonitoring()
 
-        settings.general.last_session = list(sessionsdb.sessions_dict.keys())[idx]
+        # settings.general.last_session = list(sessionsdb.sessions_dict.keys())[idx]
+        settings.update_option(
+            "general",
+            "last_session",
+            list(sessionsdb.sessions_dict.keys())[idx]
+        )
         sessionsdb.current_session = sessionsdb.sessions_dict[settings.general.last_session]
         self.curr_app = None
         self.curr_win = None
@@ -862,7 +882,12 @@ class MainWindow(QMainWindow):
             logger.info("No App Selected")
             return
 
-        sessionsdb.current_session["AppName"] = self.apps[index].localizedName()
+        # sessionsdb.current_session["AppName"] = self.apps[index].localizedName()
+        sessionsdb.update_session(
+            settings.general.last_session,
+            "AppName",
+            self.apps[index].localizedName()
+        )
         self.curr_app = self.apps[index]
 
         self.windows = getAppWindows(self.apps[index])
@@ -881,7 +906,12 @@ class MainWindow(QMainWindow):
             return
 
         screenshot.win = self.windows[index]
-        sessionsdb.current_session["WindowTitle"] = self.windows[index].title
+        # sessionsdb.current_session["WindowTitle"] = self.windows[index].title
+        sessionsdb.update_session(
+            settings.general.last_session,
+            "WindowTitle",
+            self.windows[index].title
+        )
         self.curr_win = self.windows[index]
 
 
@@ -928,22 +958,28 @@ class MainWindow(QMainWindow):
     def set_check_setting_slot_gen(self, setting: "SessionKeysBool"):
         @Slot(Qt.CheckState)
         def set_check_setting(state: Qt.CheckState) -> None:
-            if state == Qt.CheckState.Checked:
-                sessionsdb.current_session[setting] = True
-            else:
-                sessionsdb.current_session[setting] = False
+            sessionsdb.update_session(
+            settings.general.last_session,
+            setting,
+            state == Qt.CheckState.Checked
+            )
         return set_check_setting
 
     def toggle_screen_region(self, state: Qt.CheckState) -> None:
+        sessionsdb.update_session(
+        settings.general.last_session,
+        "use_screen_region",
+        state == Qt.CheckState.Checked
+        )
         if state == Qt.CheckState.Checked:
-            sessionsdb.current_session["use_screen_region"] = True
+            # sessionsdb.current_session["use_screen_region"] = True
             self.app_select.setEnabled(False)
             self.window_select.setEnabled(False)
             self.set_window(None)
             if sessionsdb.current_session["screen_region"] == (0, 0, 0, 0):
                 self.open_screen_region()
         else:
-            sessionsdb.current_session["use_screen_region"] = False
+            # sessionsdb.current_session["use_screen_region"] = False
             self.app_select.setEnabled(True)
             self.window_select.setEnabled(True)
             self.set_window(self.window_select.currentIndex())
@@ -952,6 +988,10 @@ class MainWindow(QMainWindow):
         if not self.av_monitoring:
             self.monitoring_button.setText("Stop Monitoring")
             self.av_monitoring = True
+
+            if self.player_state.playing and self.player:
+                self.player.stop()
+
             self.play_button.setDisabled(True)
             self.audio_input_select.setDisabled(True)
             self.screen_region_check.setDisabled(True)
@@ -1058,9 +1098,13 @@ def main() -> None:
 
     if platform == "darwin":
         aggr_id, tap_id = createAggregateDevice(private=True)
+        app_icon_path = str(main_path / "assets/pyside_app_icon_512_mac.png")
+    else:
+        app_icon_path = str(main_path / "assets/pyside_app_icon_512.png")
 
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    app.setWindowIcon(QIcon(app_icon_path))
     window = MainWindow()
     window.show()
 
@@ -1074,15 +1118,16 @@ def main() -> None:
     if aggr_id is not None:
         destroyAggregateDevice(aggr_id, tap_id)
 
-    if audio.record_audio_buffer:
-        audio.record_audio_buffer.stop_recording()
-        audio.record_audio_buffer.join()
-        audio.record_audio_buffer = None
+    # if audio.record_audio_buffer:
+    #     audio.record_audio_buffer.stop_recording()
+    #     audio.record_audio_buffer.join()
+    #     audio.record_audio_buffer = None
 
-    if screenshot.screenshot_manager:
-        screenshot.screenshot_manager.stop_recording()
-        screenshot.screenshot_manager.join()
-        screenshot.screenshot_manager = None
+    # if screenshot.screenshot_manager:
+    #     screenshot.screenshot_manager.stop_recording()
+    #     screenshot.screenshot_manager.join()
+    #     screenshot.screenshot_manager = None
+    stopMonitoring()
 
     if window.player_state.playing and window.player:
         window.player.stop()
@@ -1090,7 +1135,7 @@ def main() -> None:
     if util_sockets.ws_server:
         util_sockets.ws_server.stop_server()
 
-    update_all_dbs()
+    # update_all_dbs()
 
 
 if __name__ == "__main__":

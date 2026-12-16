@@ -1,26 +1,24 @@
-# from datetime import timedelta
 from PySide6.QtCore import (
     Qt,
     Slot,
 )
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QGroupBox,
-    QSpacerItem,
-    QStackedWidget,
-    QWidget,
-    QLabel,
-    QVBoxLayout,
     QHBoxLayout,
+    QLabel,
     QPushButton,
     QSizePolicy,
-    QButtonGroup,
+    QSpacerItem,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
 )
 
-# from util.database import settings
-from .general_settings import GeneralPage
 from .anki_settings import AnkiPage
 from .audio_settings import AudioPage
+from .general_settings import GeneralPage
 from .image_settings import ImagePage
 
 

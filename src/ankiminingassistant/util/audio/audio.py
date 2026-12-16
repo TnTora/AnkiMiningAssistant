@@ -1,21 +1,20 @@
-import threading
 import sys
+import threading
+from collections import deque
+from collections.abc import Generator, Iterable, Iterator
+from datetime import datetime, timedelta
+from itertools import islice
+from pathlib import Path
+from time import time
+from typing import TYPE_CHECKING, Literal, overload
+
 import numpy as np
 import soundfile as sf
 
-from time import time
-from datetime import datetime, timedelta
-from collections import deque
-from itertools import islice
-from  pathlib import Path
-
-from typing import overload, Literal, TYPE_CHECKING
-from collections.abc import Iterator, Generator, Iterable
+from util import database
 from util.custom_typings import AudioInputDevice
-
-from util import screenshot
-from util import sockets
-from util.database import audiodb, AudioSettings, GeneralSettings, sessionsdb
+from util.database import AudioSettings, GeneralSettings, audiodb, sessionsdb
+from util.shared import RecordingContext, RecordingState
 
 from .vad_onnx import ONNX_Vad
 
@@ -74,8 +73,9 @@ class AudioBuffer:
 
     storage_time_limit: timedelta = GeneralSettings.storage_time_limit
     inactive_intervals: list[InactiveInterval] = []
-    inactive = True
-    total_offset = timedelta(seconds=0)
+    # inactive = True
+    # last_active_date: datetime | None = None
+    # total_offset = timedelta(seconds=0)
 
     def __init__(self, channels: int=2, max_time: float | None = None, *, is_primary: bool = False) -> None:
         self.max_time: float = max_time or AudioBuffer.storage_time_limit.total_seconds()
@@ -86,8 +86,10 @@ class AudioBuffer:
         if self.is_primary:
             self.load_from_db()
             if self.inactive_intervals:
-                screenshot.ImageTempStorage.last_active_date = self.inactive_intervals[-1].start_time
-                sockets.LinesTempStorage.last_active_date = self.inactive_intervals[-1].start_time
+                RecordingContext.last_active_date = self.inactive_intervals[-1].start_time
+                RecordingContext.total_offset = AudioBuffer.get_total_offset()
+                # AudioBuffer.last_active_date = self.inactive_intervals[-1].start_time
+                # AudioBuffer.total_offset = AudioBuffer.get_total_offset()
 
     def load_from_db(self) -> None:
         for data, vad, timestamp in audiodb.load_buffer_intervals():
@@ -106,7 +108,10 @@ class AudioBuffer:
             )
 
     def update(self, new_audio: np.ndarray, new_vad: float, timestamp: float | None = None) -> None:
-        self.deque.append(AudioInterval(data=new_audio, vad=new_vad, timestamp=timestamp))
+        new_interval = AudioInterval(data=new_audio, vad=new_vad, timestamp=timestamp)
+        self.deque.append(new_interval)
+        if database.db_update_manager:
+            database.db_update_manager.put(("audio", new_interval))
 
     def __iter__(self) -> Iterator[AudioInterval]:
         return self.deque.__iter__()
@@ -207,40 +212,46 @@ class AudioBuffer:
 
     @classmethod
     def pause(cls) -> None:
-        if cls.inactive:
+        if RecordingContext.state == RecordingState.STOPPED:
             return
-        cls.inactive = True
-        screenshot.ImageTempStorage.inactive = True
-        offset = timedelta(seconds=0)
-        remove_up_to = 0
+        RecordingContext.state = RecordingState.STOPPED
         curr_time = datetime.now()
+        RecordingContext.last_active_date = curr_time
 
-        screenshot.ImageTempStorage.last_active_date = curr_time
-        sockets.LinesTempStorage.last_active_date = curr_time
+        threshold = RecordingContext.last_active_date - RecordingContext.total_offset - GeneralSettings.storage_time_limit
+        cls.trim_inactive_intervals(threshold)
 
-        for interval in reversed(cls.inactive_intervals):
+        new_inactive_interval = InactiveInterval(start_time=curr_time)
+        cls.inactive_intervals.append(new_inactive_interval)
+        audiodb.add_inactive_interval(new_inactive_interval)
 
-            if curr_time - interval.end_time - offset > cls.storage_time_limit:  # ty: ignore[unsupported-operator]
-                remove_up_to = cls.inactive_intervals.index(interval) + 1
+    @classmethod
+    def trim_inactive_intervals(cls, threshold: datetime) -> None:
+        remove_up_to = len(cls.inactive_intervals)
+
+        for i, interval in enumerate(cls.inactive_intervals):
+
+            if interval.end_time is None or interval.start_time > threshold:
+                remove_up_to = i
                 break
 
-            offset += interval.end_time - interval.start_time  # ty: ignore[unsupported-operator]
-
-        cls.total_offset = offset
+            RecordingContext.total_offset -= interval.end_time - interval.start_time
 
         del cls.inactive_intervals[:remove_up_to]
 
-        cls.inactive_intervals.append(InactiveInterval(start_time=datetime.now()))
 
     @classmethod
     def resume(cls, offset_sec: float = 0) -> None:
         offset = timedelta(seconds=offset_sec)
-        cls.inactive = False
-        screenshot.ImageTempStorage.inactive = False
-        screenshot.ImageTempStorage.last_active_date = None
-        sockets.LinesTempStorage.last_active_date = None
+
+        RecordingContext.state = RecordingState.RECORDING
+        RecordingContext.last_active_date = None
+        # cls.last_active_date = None
+
         if cls.inactive_intervals and cls.inactive_intervals[-1].end_time is None:
             cls.inactive_intervals[-1].end_time = datetime.now() - offset
+            RecordingContext.total_offset += (cls.inactive_intervals[-1].end_time - cls.inactive_intervals[-1].start_time)
+            audiodb.update_inactive_interval(cls.inactive_intervals[-1])
 
     @classmethod
     def get_timing_adjustment(cls, final_time: datetime, line_time: datetime, *, allow_inactive: bool = False) -> timedelta | None:
@@ -297,12 +308,12 @@ class AudioBuffer:
         line_start = None
         line_end = None
 
-        if AudioBuffer.inactive:
+        if RecordingContext.state != RecordingState.RECORDING:
             curr_time = AudioBuffer.inactive_intervals[-1].start_time
         else:
             curr_time = datetime.now()
 
-        if curr_time - line_time - AudioBuffer.total_offset > AudioBuffer.storage_time_limit:
+        if curr_time - line_time - RecordingContext.total_offset > AudioBuffer.storage_time_limit:
             logger.info("Line outside Buffer scope")
             return None, None, None
 
@@ -360,7 +371,7 @@ class recordAudioBuffer(threading.Thread):
 
     def resume_recording(self) -> None:
         self.PAUSE = 0
-        if AudioBuffer.inactive:
+        if RecordingContext.state == RecordingState.PAUSED:
             self.resume_rec.set()
 
     def run(self) -> None:
@@ -395,17 +406,17 @@ class recordAudioBuffer(threading.Thread):
 
             speech_prob = model(_data, AudioSettings.samplerate)
 
-            if speech_prob < AudioSettings.vad_threshold and not AudioBuffer.inactive:
+            if speech_prob < AudioSettings.vad_threshold and RecordingContext.state == RecordingState.RECORDING:
                 self.PAUSE += 1
             else:
                 self.PAUSE = 0
-                if AudioBuffer.inactive and AudioSettings.resume_on_detected_voice:
+                if RecordingContext.state == RecordingState.PAUSED and AudioSettings.resume_on_detected_voice:
                     AudioBuffer.resume()
 
-            # print(f"prob: {speech_prob};    self.PAUSE: {self.PAUSE}; {datetime.now().strftime('%H_%M_%S')}")
+            # print(f"prob: {speech_prob};    PAUSE: {self.PAUSE*AudioSettings.interval_duration}; {datetime.now().timestamp()}")
             # logger.debug("PAUSE: %s (%s); speech_prob: %s", self.PAUSE, self.PAUSE*AudioSettings.interval_duration, speech_prob)
 
-            if AudioBuffer.inactive:
+            if RecordingContext.state == RecordingState.PAUSED:
                 secondary_buffer.update(_data, speech_prob)
                 continue
 

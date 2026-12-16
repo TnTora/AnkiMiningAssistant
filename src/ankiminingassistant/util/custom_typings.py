@@ -1,9 +1,20 @@
-from typing import Protocol, TypedDict, Literal
+from typing import TYPE_CHECKING, Literal, Protocol, TypedDict
+
+if TYPE_CHECKING:
+    from util.audio import AudioInterval, InactiveInterval
+    from util.screenshot import ImageStored
+    from util.sockets import LineStored
 
 
 class AudioInputDevice(Protocol):
     name: str
     channels: int
+
+class DBPendingUpdates(TypedDict):
+    audio: list["AudioInterval"]
+    inactive_intervals: list["InactiveInterval"]
+    imgs: list["ImageStored"]
+    lines: list["LineStored"]
 
 
 class Session(TypedDict):

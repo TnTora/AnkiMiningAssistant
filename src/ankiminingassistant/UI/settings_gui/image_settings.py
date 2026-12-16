@@ -1,25 +1,26 @@
+from PIL import WebPImagePlugin
 from PySide6.QtCore import (
     Qt,
 )
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFrame,
     QGridLayout,
-    QScrollArea,
-    QWidget,
     QLabel,
-    QVBoxLayout,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSpinBox,
-    QLineEdit,
-    QCheckBox,
-    QPushButton,
+    QVBoxLayout,
+    QWidget,
 )
-
-from PIL import WebPImagePlugin
 from util.database import settings
+
 from UI.custom_widgets import CalibrationDialog
+
 from .custom_widgets import SettingItem, SettingsPage
 
 

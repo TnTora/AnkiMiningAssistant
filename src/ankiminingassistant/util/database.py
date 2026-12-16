@@ -1,15 +1,30 @@
-import sqlite3
-from datetime import timedelta
-from contextlib import closing
-from io import BytesIO
-import soundfile as sf
 import inspect
 import json
-
-from util.custom_typings import Session
-
-from pathlib import Path
+import queue
+import sqlite3
+import threading
+from contextlib import closing
+from datetime import datetime, timedelta
+from io import BytesIO
 from os import getenv
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import soundfile as sf
+
+from util.shared import RecordingContext
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from util import audio
+    from util.custom_typings import DBPendingUpdates, Session, SessionKeys
+    from util.screenshot import ImageStored
+    from util.sockets import LinesTempStorage, LineStored
+
+import logging
+
+logger = logging.getLogger("app_logger")
 
 config_base = getenv("APPDATA") or getenv("XDG_CONFIG_HOME") or "~/.config"
 config_path = Path(config_base).expanduser() / "AnkiMiningAssistant"
@@ -76,7 +91,7 @@ def get_attributes(class_):
 
 class Settings:
 
-    def __init__(self, path) -> None:
+    def __init__(self, path: Path) -> None:
         self.path = path
         self.general = GeneralSettings
         self.anki = AnkiSettings
@@ -86,7 +101,7 @@ class Settings:
         self.load_settings()
         self.store_settings()
 
-    def create_table(self):
+    def create_table(self) -> None:
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
                 conn.execute(
@@ -97,7 +112,7 @@ class Settings:
                                 value
                 );""")
 
-    def store_settings(self):
+    def store_settings(self) -> None:
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
                 conn.execute("DELETE FROM settings;")
@@ -109,14 +124,14 @@ class Settings:
                         value = _value
                         if value_type == "timedelta":
                             value = value.total_seconds()
-                        if value_type in ["list", "dict"]:
+                        elif value_type in ["list", "dict"]:
                             value = json.dumps(value)
                         conn.execute("""
                             INSERT INTO settings (section, option, type, value)
                             VALUES (?, ?, ?, ?)
                         """, (section, option, value_type, value))
 
-    def update_option(self, section, option, new_value):
+    def update_option(self, section: str, option: str, new_value: Any) -> None:
 
         value_type = type(new_value).__name__
 
@@ -142,7 +157,7 @@ class Settings:
                     WHERE section = :section AND option = :option;
                 """, {"value": new_value, "section": section, "option": option})
 
-    def load_settings(self):
+    def load_settings(self) -> None:
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
                 fetch = conn.execute("SELECT section, option, type, value FROM settings")
@@ -160,13 +175,14 @@ class Settings:
 
 
 class ImageDB:
+    last_loaded_timestamp = 0
 
-    def __init__(self, path) -> None:
+    def __init__(self, path: Path) -> None:
         self.path = path
-        self.last_loaded_timestamp = 0
+        # self.last_loaded_timestamp = 0
         self.create_table()
 
-    def create_table(self):
+    def create_table(self) -> None:
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
                 conn.execute("""
@@ -176,6 +192,9 @@ class ImageDB:
                 );""")
 
     def store_imgs(self, img_buffer):
+        if len(img_buffer) == 0:
+                return
+
         def insert_img_gen(img_buffer):
             for img in img_buffer:
                 if img.time.timestamp() <= self.last_loaded_timestamp:
@@ -183,8 +202,6 @@ class ImageDB:
                 yield (img.time.timestamp(), img.img_bytesIO.getbuffer())
 
         with closing(sqlite3.connect(self.path)) as conn:
-            if len(img_buffer) == 0:
-                return
             with conn:
                 conn.execute("""
                     DELETE FROM images
@@ -200,15 +217,17 @@ class ImageDB:
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
                 for data, timestamp in conn.execute("SELECT data, time FROM images ORDER BY time ASC;"):
-                    self.last_loaded_timestamp = timestamp
+                    ImageDB.last_loaded_timestamp = timestamp
                     yield data, timestamp
 
 
 class AudioDB:
+    last_loaded_timestamp = 0
+    audio_format = "MP3" if "MP3" in sf.available_formats() else "WAV"
 
-    def __init__(self, path) -> None:
+    def __init__(self, path: Path) -> None:
         self.path = path
-        self.last_loaded_timestamp = 0
+        # self.last_loaded_timestamp = 0
         self.create_tables()
 
     def create_tables(self):
@@ -236,26 +255,25 @@ class AudioDB:
                 """)
                 conn.execute("DELETE FROM inactive_intervals;")
 
-    def store_buffer_intervals(self, buffer):
-        def insert_audio_gen(audio_buffer):
-            for interval in buffer:
-                if interval.timestamp <= self.last_loaded_timestamp:
-                    continue
-                # print(f"self.last_loaded_timestamp: {self.last_loaded_timestamp}; interval.timestamp: {interval.timestamp}")
+    @classmethod
+    def insert_audio_gen(cls, audio_buffer: "Iterable[audio.AudioInterval]", channels: int):
+        for interval in audio_buffer:
+            if interval.timestamp <= cls.last_loaded_timestamp:
+                continue
+            # print(f"self.last_loaded_timestamp: {self.last_loaded_timestamp}; interval.timestamp: {interval.timestamp}")
 
-                temp_audio = BytesIO()
+            temp_audio = BytesIO()
 
-                audio_format = "WAV"
-                if "MP3" in sf.available_formats():
-                    audio_format = "MP3"
+            with sf.SoundFile(temp_audio, mode="w", format=cls.audio_format, channels=channels, samplerate=AudioSettings.samplerate) as f:
+                f.write(interval.data)
 
-                with sf.SoundFile(temp_audio, mode="w", format=audio_format, channels=buffer.channels, samplerate=AudioSettings.samplerate) as f:
-                    f.write(interval.data)
+            yield ("interval", temp_audio.getbuffer(), interval.vad, interval.timestamp)
 
-                yield ("interval", temp_audio.getbuffer(), interval.vad, interval.timestamp)
 
+    def store_buffer_intervals(self, buffer: "audio.AudioBuffer") -> None:
         if buffer is None or len(buffer) == 0:
             return
+
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
 
@@ -268,22 +286,19 @@ class AudioDB:
                 conn.executemany("""
                     INSERT INTO audio (type, data, vad, timestamp)
                     VALUES (?, ?, ?, ?);
-                """, insert_audio_gen(buffer))
+                """, self.insert_audio_gen(buffer, buffer.channels))
 
-    def store_inactive_intervals(self, buffer):
-        def insert_inactive_gen(intervals):
-            for interval in buffer.inactive_intervals:
-                start = interval.start_time.timestamp()
+    @staticmethod
+    def insert_inactive_gen(intervals: "Iterable[audio.InactiveInterval]"):
+        for interval in intervals:
+            start = interval.start_time.timestamp()
+            end = interval.end_time.timestamp() if interval.end_time else None
+            yield (start, end)
 
-                try:
-                    end = interval.end_time.timestamp()
-                except AttributeError:
-                    end = None
-
-                yield (start, end)
-
+    def store_inactive_intervals(self, buffer: "audio.AudioBuffer") -> None:
         if buffer is None or len(buffer) == 0:
             return
+
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
                 conn.execute("DELETE FROM inactive_intervals;")
@@ -291,7 +306,29 @@ class AudioDB:
                 conn.executemany("""
                     INSERT INTO inactive_intervals (start, end)
                     VALUES (?, ?);
-                """, insert_inactive_gen(buffer.inactive_intervals))
+                """, self.insert_inactive_gen(buffer.inactive_intervals))
+
+
+    def add_inactive_interval(self, interval: "audio.InactiveInterval") -> None:
+        with closing(sqlite3.connect(self.path)) as conn:
+            with conn:
+                start = interval.start_time.timestamp()
+                end = interval.end_time.timestamp() if interval.end_time else None
+                conn.execute("""
+                    INSERT INTO inactive_intervals (start, end)
+                    VALUES (?, ?);
+                """, (start, end))
+
+    def update_inactive_interval(self, interval: "audio.InactiveInterval") -> None:
+        with closing(sqlite3.connect(self.path)) as conn:
+            with conn:
+                start = interval.start_time.timestamp()
+                end = interval.end_time.timestamp() if interval.end_time else None
+                conn.execute("""
+                    UPDATE inactive_intervals
+                    SET end = :end
+                    WHERE start = :start;
+                """, {"start": start, "end": end})
 
     def load_buffer_intervals(self):
         with closing(sqlite3.connect(self.path)) as conn:
@@ -301,7 +338,7 @@ class AudioDB:
                     WHERE type = 'interval'
                     ORDER BY timestamp ASC;
                 """):
-                    self.last_loaded_timestamp = timestamp
+                    AudioDB.last_loaded_timestamp = timestamp
                     interval_data, _ = sf.read(BytesIO(data))
                     if len(interval_data.shape) == 1:
                         interval_data = interval_data.reshape((-1, 1))
@@ -315,11 +352,11 @@ class AudioDB:
 
 class LineDB:
 
-    def __init__(self, path) -> None:
+    def __init__(self, path: Path) -> None:
         self.path = path
         self.create_table()
 
-    def create_table(self):
+    def create_table(self) -> None:
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
                 conn.execute("""
@@ -328,12 +365,13 @@ class LineDB:
                             text      TEXT
                 );""")
 
-    def store_lines(self, line_storage):
+    def store_lines(self, line_storage: "LinesTempStorage") -> None:
+        # line_storage.trim_extra()
+
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
                 conn.execute("DELETE FROM lines;")
 
-                line_storage.trim_extra()
                 conn.executemany("""
                     INSERT INTO lines (time, text)
                     VALUES (?, ?);
@@ -346,7 +384,7 @@ class LineDB:
 
 
 class SessionDB:
-    manual_default: Session = {
+    manual_default: "Session" = {
         "AppName": "",
         "WindowTitle": "",
         "continuous_recording": True,
@@ -357,7 +395,7 @@ class SessionDB:
         "screen_region": (0, 0, 0, 0),
     }
 
-    def __init__(self, path) -> None:
+    def __init__(self, path: Path) -> None:
         self.path = path
         self.sessions_dict: dict[str, Session] = {}
         self.current_session: Session = self.manual_default
@@ -370,7 +408,7 @@ class SessionDB:
         except KeyError:
             self.current_session = self.sessions_dict["Manual"]
 
-    def create_table(self):
+    def create_table(self) -> None:
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
                 conn.execute("""
@@ -386,7 +424,7 @@ class SessionDB:
                             screen_region
                 );""")
 
-    def store_sessions(self):
+    def store_sessions(self) -> None:
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
                 conn.execute("DELETE FROM sessions;")
@@ -398,7 +436,7 @@ class SessionDB:
                         VALUES (:name, :AppName, :WindowTitle, :continuous_recording, :auto_update, :open_in_browser, :preview_note, :use_screen_region, :screen_region);
                     """, {"name": name} | session | {"screen_region": screen_region})
 
-    def load_sessions(self):
+    def load_sessions(self) -> None:
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
                 for name, a_name, w_title, c_rec, a_up, open_gui, preview_note, use_screen_region, screen_region in conn.execute("""
@@ -415,6 +453,184 @@ class SessionDB:
                         "screen_region": tuple(json.loads(screen_region))
                     }
 
+    def new_session(self, name: str, session: "Session") -> None:
+        if name in self.sessions_dict:
+            # TODO: inform user
+            logger.error("new_session: name '%s' already in use")
+            return
+        self.sessions_dict[name] = session
+        with closing(sqlite3.connect(self.path)) as conn:
+            with conn:
+                screen_region = json.dumps(session["screen_region"])
+                conn.execute("""
+                    INSERT INTO sessions (name, AppName, WindowTitle, continuous_recording, auto_update, open_in_browser, preview_note, use_screen_region, screen_region)
+                    VALUES (:name, :AppName, :WindowTitle, :continuous_recording, :auto_update, :open_in_browser, :preview_note, :use_screen_region, :screen_region);
+                """, {"name": name} | session | {"screen_region": screen_region})
+
+    def delete_session(self, name: str) -> None:
+        self.sessions_dict.pop(name)
+        with closing(sqlite3.connect(self.path)) as conn:
+            with conn:
+                conn.execute("""
+                DELETE FROM sessions
+                WHERE name = ?;
+                """, (name, ))
+
+    def rename_session(self, old_name: str , new_name: str) -> None:
+        if old_name not in self.sessions_dict:
+            return
+        if new_name in self.sessions_dict:
+            msg = f"Failed to rename session: '{new_name}' is already in use"
+            logger.error(msg)
+            raise ValueError(msg)
+        self.sessions_dict[new_name] = self.sessions_dict.pop(old_name)
+        with closing(sqlite3.connect(self.path)) as conn:
+            with conn:
+                conn.execute("""
+                    UPDATE sessions
+                    SET name = :new_name
+                    WHERE name = :old_name;
+                """, {"old_name": old_name, "new_name": new_name})
+
+    def update_session(self, session_name: str , key: "SessionKeys", value: Any) -> None:
+        session = self.sessions_dict[session_name]
+
+        if key not in session:
+            logger.error("key '%s' is not a valid SessionKey")
+            return
+
+        if session[key] == value:
+            return
+
+        session[key] = value
+        value = json.dumps(session["screen_region"]) if key == "screen_region" else value
+        with closing(sqlite3.connect(self.path)) as conn:
+            with conn:
+                # screen_region = json.dumps(session["screen_region"])
+                conn.execute(f"""
+                    UPDATE sessions
+                    SET {key} = :value
+                    WHERE name = :name;
+                """, {"name": session_name, "value": value})  # noqa: S608
+
+
+
+class DBUpdateManager(threading.Thread):
+    STOP = object()
+
+    def __init__(self, db_path: Path, audio_buffer: "audio.AudioBuffer") -> None:
+        super().__init__()
+        self.db_path = db_path
+        self.audio_buffer = audio_buffer
+        self.update_threshold = 100 # number of audio intervals that trigger the update each interval last 32ms
+        self.msgs = queue.Queue()
+        self.to_add: DBPendingUpdates = {
+            "audio": [],
+            "inactive_intervals": [],
+            "imgs": [],
+            "lines": []
+        }
+        self._stop_flag = threading.Event()
+
+    def stop(self) -> None:
+        self.msgs.put(self.STOP)
+
+    def clear(self):
+        self.to_add: DBPendingUpdates = {
+            "audio": [],
+            "inactive_intervals": [],
+            "imgs": [],
+            "lines": []
+        }
+
+    def put(self, value: Any) -> None:
+        self.msgs.put(value)
+
+    def update_dbs(self) -> None:
+        last_active_date = RecordingContext.last_active_date or datetime.now()
+        start_time = last_active_date - RecordingContext.total_offset - GeneralSettings.storage_time_limit
+        logger.debug("Updating DB: threshold=%s, total_offset = %s, last_active_date = %s", start_time, RecordingContext.total_offset, last_active_date)
+        self.audio_buffer.trim_inactive_intervals(start_time)
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            with conn:
+                # ----- DELETE ---------
+
+                conn.execute("""
+                    DELETE FROM audio
+                    WHERE type = 'interval'
+                    AND timestamp < ?
+                """, (start_time.timestamp(), ))
+
+                conn.execute("""
+                    DELETE FROM inactive_intervals
+                    WHERE end < ?
+                """, (start_time.timestamp(), ))
+
+                conn.execute("""
+                    DELETE FROM lines
+                    WHERE time < ?
+                """, (start_time.timestamp(), ))
+
+                conn.execute("""
+                    DELETE FROM images
+                    WHERE time < ?;
+                """, (start_time.timestamp(),))
+
+                # ----- INSERT ---------
+
+                conn.executemany("""
+                    INSERT INTO images (time, data)
+                    VALUES (?, ?);
+                """,(
+                    (img.time.timestamp(), img.img_bytesIO.getbuffer())
+                    for img in self.to_add["imgs"]
+                ))
+
+                conn.executemany("""
+                    INSERT INTO audio (type, data, vad, timestamp)
+                    VALUES (?, ?, ?, ?);
+                """, AudioDB.insert_audio_gen(
+                    self.to_add["audio"],
+                    self.audio_buffer.channels
+                ))
+
+                conn.executemany("""
+                    INSERT INTO lines (time, text)
+                    VALUES (?, ?);
+                """, (
+                    (line.time.timestamp(), line.text)
+                    for line in self.to_add["lines"]
+                ))
+
+                # conn.executemany("""
+                #     INSERT INTO inactive_intervals (start, end)
+                #     VALUES (?, ?);
+                # """, AudioDB.insert_inactive_gen(
+                #     self.to_add["inactive_intervals"]
+                # ))
+
+        self.clear()
+
+    def run(self) -> None:
+        while True:
+            try:
+                msg = self.msgs.get(timeout=10)
+            except queue.Empty:
+                if len(self.to_add["audio"]) > 0:
+                    self.update_dbs()
+            else:
+                if msg is self.STOP:
+                    if len(self.to_add["audio"]) > 0:
+                        self.update_dbs()
+                    break
+
+                # msg = (key, value)
+                self.to_add[msg[0]].append(msg[1])
+
+                if len(self.to_add["audio"]) > self.update_threshold:
+                    self.update_dbs()
+
+
 database_path = config_path / "database.db"
 
 settings = Settings(database_path)
@@ -422,3 +638,5 @@ imagedb = ImageDB(database_path)
 audiodb = AudioDB(database_path)
 linedb = LineDB(database_path)
 sessionsdb = SessionDB(database_path)
+
+db_update_manager: DBUpdateManager | None = None

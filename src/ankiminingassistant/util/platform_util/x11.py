@@ -1,18 +1,17 @@
+from io import BytesIO
+from math import sqrt
+from typing import TYPE_CHECKING
+
+from PIL import Image, ImageGrab
 from pywinctl import (
+    Window,
     getAllAppsNames,
     getAllWindows,
-    Window,
 )
-
-from io import BytesIO
-from PIL import ImageGrab, Image
-from Xlib.display import Display
 from Xlib import X
+from Xlib.display import Display
 from Xlib.error import BadWindow
 
-from math import sqrt
-
-from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from os import PathLike
 
@@ -70,7 +69,7 @@ def capture_screenshot(save_path: "PathLike | str | None" = None, win: Window | 
             aspect_ratio = width/height
             height = sqrt(resolution_limit/aspect_ratio)
             width = aspect_ratio * height
-            img.resize((width, height))
+            img.resize((int(width), int(height)))
     img.save(container, format=img_format)
     return container
 

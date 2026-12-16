@@ -1,3 +1,7 @@
+import logging
+from threading import Event, Thread
+from time import sleep
+
 from PySide6.QtCore import (
     QSize,
     Qt,
@@ -7,35 +11,30 @@ from PySide6.QtCore import (
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QScrollArea,
-    QToolButton,
-    QWidget,
-    QLabel,
-    QVBoxLayout,
     QSizePolicy,
     QSpinBox,
-    QDoubleSpinBox,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
 )
-
-from time import sleep
-from threading import Thread, Event
-
 from util.anki import (
-    get_all_note_types_fields,
-    get_note_types,
-    get_media_dir,
     AnkiError,
+    get_all_note_types_fields,
+    get_media_dir,
+    get_note_types,
 )
 from util.database import settings
-from .custom_widgets import SettingItem, SettingsPage
 
-import logging
+from .custom_widgets import SettingItem, SettingsPage
 
 logger = logging.getLogger("app_logger")
 

@@ -20,7 +20,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.12' # Version range or exact version of a Python version to use, using SemVer's version range syntax
+          python-version: '3.13' # Version range or exact version of a Python version to use, using SemVer's version range syntax
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
@@ -59,6 +59,8 @@ jobs:
           # macos-app-console-mode: force
           macos-app-name: AnkiMiningAssistant
           macos-signed-app-name: com.ankiminingassistant
+          macos-app-version: ${{ steps.version_retriever.outputs.app_ver }}
+          macos-app-icon: src/ankiminingassistant/assets/app.icns
           macos-prohibit-multiple-instances: true
           output-dir: build
           output-file: AnkiMiningAssistant
@@ -86,6 +88,7 @@ jobs:
           script-name: src/ankiminingassistant/main.py
           product-name: AnkiMiningAssistant
           product-version: ${{ steps.version_retriever.outputs.app_ver }}
+          windows-icon-from-ico: src/ankiminingassistant/assets/win_icon.ico
           mode: standalone
           enable-plugins: pyside6
           include-package: websockets
@@ -96,7 +99,7 @@ jobs:
           report: compilation-report.xml
           output-dir: build
           output-file: AnkiMiningAssistant
-          mingw64: true
+          # mingw64: true
           nofollow-import-to: sympy
           deployment: true
           # low-memory: true
@@ -116,7 +119,12 @@ jobs:
         run: pip install pip-licenses
 
       - name: Generate THIRDPARTY_LICENSES FILE
-        run: pip-licenses --format=plain-vertical --with-license-file --no-license-path --output-file=THIRDPARTY_LICENSES.txt --ignore-packages zstandard Nuitka ordered-set
+        shell: bash
+        run: |
+          pip-licenses --format=plain \
+          --with-license-files --with-legacy-files --without-license-paths \
+          --output-file=THIRDPARTY_LICENSES.txt \
+          --ignore-packages zstandard Nuitka ordered-set AnkiMiningAssistant
 
       - name: Move files
         shell: bash

@@ -7,12 +7,12 @@ name = "AnkiMiningAssistant"
 version = "0.2.0"
 description = "Tool to improve Anki sentence mining workflow."
 authors = [{ name = "TnTora" }]
-requires-python = ">=3.12.2,<3.13"
+requires-python = ">=3.12"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICEN[CS]E*"]
 dependencies = [
-    "PySide6==6.12.1",
+    "PySide6>=6.12.1",
     "websockets==15.0.1",
     "SoundCard",
     "sounddevice==0.5.1",
@@ -21,7 +21,7 @@ dependencies = [
     "onnxruntime>=1.24.0; platform_system != 'Darwin' or platform_machine != 'x86_64'",
     "pillow>11.2.1",
     "numpy>=2.4",
-    "cffi==1.17.1",
+    "cffi>=1.17.1",
     "pyobjc==13.1; platform_system == 'Darwin'",
     "PyWinCtl==0.4.1; platform_system == 'Linux'",
     "python-xlib; platform_system == 'Linux'",
@@ -39,6 +39,16 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "ankiminingassistant.assets" = ["*"]
+
+[tool.cibuildwheel]
+build = "cp3*-manylinux_*"
+skip = "cp3??t-*"
+manylinux-x86_64-image = "manylinux_2_34"
+manylinux-aarch64-image = "manylinux_2_34"
+
+[tool.cibuildwheel.linux]
+before-all = "dnf -y install pipewire-devel pkgconf-pkg-config && pkg-config --modversion libpipewire-0.3"
+repair-wheel-command = ""
 
 
 [tool.ruff]
@@ -78,7 +88,7 @@ select = [
     "E",    # Pycodestyle errors (style issues)
     "W",    # Pycodestyle warnings (style issues)
     "C90",  # McCabe – complexity metric for functions
-    # "I",    # isort – import ordering checks
+    "I",    # isort – import ordering checks
     # "N",    # PEP8 Naming – naming conventions
     "D",    # Pydocstyle – docstring formatting
     "UP",   # Pyupgrade – upgrades syntax to newer Python versions

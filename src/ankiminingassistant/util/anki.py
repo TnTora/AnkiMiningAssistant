@@ -1,28 +1,28 @@
-import re
 import json
-import urllib.request
-import urllib.error
+import re
 import threading
+import urllib.error
+import urllib.request
+from copy import copy
+from datetime import datetime
+from enum import Enum
+from itertools import islice
 from pathlib import Path
 from time import sleep
-from datetime import datetime
-from copy import copy
+from typing import TYPE_CHECKING, Any
+
 # import traceback
 import soundfile as sf
-from itertools import islice
-from enum import Enum
-
 from PySide6.QtCore import QObject, Signal
 
-from . import sockets as util_sockets
-from util import audio
-from util import screenshot
-from util.database import AnkiSettings, settings, sessionsdb
+from util import audio, screenshot
+from util.database import AnkiSettings, sessionsdb, settings
 
-from typing import Any, TYPE_CHECKING
+from . import sockets as util_sockets
+
 if TYPE_CHECKING:
-    from collections.abc import Iterable
     from collections import deque
+    from collections.abc import Iterable
 
 import logging
 
@@ -321,7 +321,7 @@ def note_update_confirmation(images: list, selected_line: dict, next_line_time: 
         buffer_copy: deque[audio.AudioInterval] | None = line_audio[0]
         audio_interval = line_audio[1:]
 
-    line_update = selected_line["line"].text.replace(AnkiContext.last_note.SentenceClean, AnkiContext.last_note.Sentence)  # ty:ignore[possibly-missing-attribute]
+    line_update = selected_line["line"].text.replace(AnkiContext.last_note.SentenceClean, AnkiContext.last_note.Sentence)  # ty:ignore[unresolved-attribute]
 
     anki_signals.note_update_confirm.emit(images, buffer_copy, audio_interval, line_update)
     res = anki_signals.wait_result()
