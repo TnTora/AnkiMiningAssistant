@@ -63,6 +63,7 @@ from util.database import (
     sessionsdb,
     settings,
 )
+from util.logging_setup import get_logger
 from util.platform_util import (
     config_path,
     # Window,
@@ -87,24 +88,8 @@ else:
 if TYPE_CHECKING:
     from util.custom_typings import Session, SessionKeysBool
 
-import logging
 
-logger = logging.getLogger("app_logger")
-logger.setLevel(logging.DEBUG)
-
-log_path = config_path / "last_run.log"
-fh = logging.FileHandler(str(log_path), mode="w")
-fh.setLevel(logging.DEBUG)
-
-ch = logging.StreamHandler()
-ch.setLevel(logging.INFO)
-
-formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
-fh.setFormatter(formatter)
-ch.setFormatter(formatter)
-
-logger.addHandler(fh)
-logger.addHandler(ch)
+logger = get_logger()
 
 
 def _startMonitoring(audio_input) -> None:

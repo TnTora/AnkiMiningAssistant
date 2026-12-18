@@ -1,4 +1,3 @@
-import logging
 from threading import Event, Thread
 from time import sleep
 
@@ -33,10 +32,11 @@ from util.anki import (
     get_note_types,
 )
 from util.database import settings
+from util.logging_setup import get_logger
 
 from .custom_widgets import SettingItem, SettingsPage
 
-logger = logging.getLogger("app_logger")
+logger = get_logger()
 
 
 class NoteTypesForm(QWidget):

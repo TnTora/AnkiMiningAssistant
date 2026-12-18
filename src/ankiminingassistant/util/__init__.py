@@ -2,12 +2,7 @@ import sys
 
 __all__ = ["anki", "audio", "database", "platform_util", "screenshot", "sockets"]
 
-from . import anki
-from . import audio
-from . import database
-from . import screenshot
-from . import sockets
-from . import platform_util
+from . import anki, audio, database, platform_util, screenshot, sockets
 
 if sys.platform == "linux":
     pass

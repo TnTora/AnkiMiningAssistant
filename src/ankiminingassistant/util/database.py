@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import soundfile as sf
 
+from util.logging_setup import get_logger
 from util.shared import RecordingContext
 
 if TYPE_CHECKING:
@@ -22,9 +23,8 @@ if TYPE_CHECKING:
     from util.screenshot import ImageStored
     from util.sockets import LinesTempStorage, LineStored
 
-import logging
 
-logger = logging.getLogger("app_logger")
+logger = get_logger()
 
 config_base = getenv("APPDATA") or getenv("XDG_CONFIG_HOME") or "~/.config"
 config_path = Path(config_base).expanduser() / "AnkiMiningAssistant"

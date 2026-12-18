@@ -17,6 +17,7 @@ from PySide6.QtCore import QObject, Signal
 
 from util import audio, screenshot
 from util.database import AnkiSettings, sessionsdb, settings
+from util.logging_setup import get_logger
 
 from . import sockets as util_sockets
 
@@ -24,9 +25,8 @@ if TYPE_CHECKING:
     from collections import deque
     from collections.abc import Iterable
 
-import logging
 
-logger = logging.getLogger("app_logger")
+logger = get_logger()
 
 
 class AnkiStatus(Enum):

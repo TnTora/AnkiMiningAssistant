@@ -1,6 +1,5 @@
 import asyncio
 import json
-import logging
 import threading
 from collections import deque
 from collections.abc import Iterator
@@ -12,10 +11,11 @@ from PySide6.QtCore import QObject, Signal
 
 from util import audio, database
 from util.database import GeneralSettings, linedb
+from util.logging_setup import get_logger
 from util.screenshot import _take_screenshot
 from util.shared import RecordingContext
 
-logger = logging.getLogger("app_logger")
+logger = get_logger()
 
 ws_server: "WebsocketManagerThread | None" = None
 selected_idxs: tuple[int, ...] = ()

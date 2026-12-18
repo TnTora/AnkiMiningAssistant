@@ -14,6 +14,7 @@ import soundfile as sf
 from util import database
 from util.custom_typings import AudioInputDevice
 from util.database import AudioSettings, GeneralSettings, audiodb, sessionsdb
+from util.logging_setup import get_logger
 from util.shared import RecordingContext, RecordingState
 
 from .vad_onnx import ONNX_Vad
@@ -40,9 +41,8 @@ else:
 if TYPE_CHECKING:
     from os import PathLike
 
-import logging
 
-logger = logging.getLogger("app_logger")
+logger = get_logger()
 
 monitoringAudio = None
 

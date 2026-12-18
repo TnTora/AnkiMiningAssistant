@@ -31,13 +31,13 @@ from ScreenCaptureKit import (
     SCStreamConfiguration,
 )
 
+from util.logging_setup import get_logger
+
 if TYPE_CHECKING:
     from os import PathLike
 
-import logging
 
-logger = logging.getLogger("app_logger")
-
+logger = get_logger()
 
 runLoop = NSRunLoop.currentRunLoop()
 
