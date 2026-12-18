@@ -3,8 +3,8 @@ from os import getenv
 
 from setuptools import Extension, setup
 
-valid_true = {"auto", "1", "yes", "true", "0", "no", "false"}
-valid_false = {"auto", "1", "yes", "true", "0", "no", "false"}
+valid_true = {"1", "yes", "true"}
+valid_false = {"0", "no", "false"}
 valid = set.union(valid_true, valid_false, {"auto"})
 
 wayland_support = getenv("BUILD_WAYLAND_EXT", "auto").lower()
