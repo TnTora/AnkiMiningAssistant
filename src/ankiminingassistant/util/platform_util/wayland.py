@@ -1,4 +1,3 @@
-import logging
 import os
 import threading
 import xml.etree.ElementTree as ET
@@ -6,7 +5,6 @@ from io import BytesIO
 from math import sqrt
 from urllib.parse import unquote, urlparse
 
-import pipewire_util
 from jeepney import DBusAddress, new_method_call
 from jeepney.bus_messages import MatchRule, message_bus
 from jeepney.io.blocking import Proxy, open_dbus_connection
@@ -14,8 +12,18 @@ from PIL import Image
 from PySide6.QtCore import QObject, Signal
 
 from util.database import settings
+from util.logging_setup import get_logger
 
-logger = logging.getLogger("app_logger")
+logger = get_logger()
+
+try:
+    import pipewire_util
+except (ImportError, OSError) as exc:
+    logger.exception("C extension import failed")
+    #TODO: Consider informing the user in the GUI to either close the app or disable screenshots during monitoring
+    raise RuntimeError(
+        "Could not load pipewire_util. Make sure the c extension was built correctly and that you have libpipewire installed on your system."
+    ) from exc
 
 
 def getAppWindows(app):
@@ -30,6 +38,28 @@ resolutions = {
     "480p": 854*480,
     "360p": 640*360,
 }
+
+
+# -------------- access pipewire stream to get frames -------------------
+
+
+class PipewireStream(threading.Thread):
+
+    def __init__(self, node_serial):
+        super().__init__()
+        self.width, self.height = 0, 0
+        self.loop = None
+        self.node_serial = node_serial
+        self.video_format: str | None = None
+        self.curr_frame = None
+
+    def stop_loop(self):
+        pipewire_util.stop_stream()
+
+    def run(self) -> None:
+        self.video_format = pipewire_util.start_stream(str(self.node_serial)).upper()
+        logger.info("Stream video format: %s", self.video_format)
+
 
 # -------- dbus xdg-desktop-portal-------------
 
@@ -84,7 +114,8 @@ class ScreenCast:
     def __init__(self, restore_token: str | None = None):
         self.available = self.check_available()
         self.screencast = PORTAL.with_interface("org.freedesktop.portal.ScreenCast")
-        self.session_token = "screencast_session_token"  # noqa: S105
+        self.session_token_base = "screencast_session_token"  # noqa: S105
+        self.session_token_id = 0 # increases with each session creation. Needed to avoid errors due to token reuse on certain configurations
         self.session_handle = None
         self.node_id = None
         self.restore_token = {
@@ -94,6 +125,11 @@ class ScreenCast:
         self.conn = open_dbus_connection()
         self.sender_name = self.conn.unique_name[1:].replace(".", "_")
         self.session_open = False
+        self.pipewire_stream: PipewireStream | None = None
+
+    @property
+    def session_token(self):
+        return self.session_token_base + str(self.session_token_id)
 
     def check_available(self):
         return check_available("org.freedesktop.portal.ScreenCast")
@@ -110,6 +146,7 @@ class ScreenCast:
             )
         self.conn.send(req)
         self.session_open = False
+        self.node_id = None
 
     def close_conn(self):
         if self.session_open:
@@ -125,7 +162,6 @@ class ScreenCast:
         self.start_session(src_type)
 
         self.session_open = True
-        return self.node_id, self.restore_token
 
     def get_handle(self, token):
         return f"/org/freedesktop/portal/desktop/request/{self.sender_name}/{token}"
@@ -157,12 +193,14 @@ class ScreenCast:
         raise PortalError(msg, interface="org.freedesktop.portal.ScreenCast", err_code=response)
 
     def create_session(self):
+        self.session_token_id += 1
+        handle_token = "create_session" + str(self.session_token_id)
         options = {
-            "handle_token": ("s", "create_session"),
+            "handle_token": ("s", handle_token),
             "session_handle_token": ("s", self.session_token),
         }
 
-        repl = self.call_method(token="create_session", method_name="CreateSession", signature="a{sv}", options=(options,))  # noqa: S106
+        repl = self.call_method(token=handle_token, method_name="CreateSession", signature="a{sv}", options=(options,))
 
         self.session_handle = repl["session_handle"][1]
         logger.debug("session handle: %s", self.session_handle)
@@ -191,6 +229,39 @@ class ScreenCast:
 
         logger.debug("node id: %s", self.node_id)
 
+    def start_pipewire_stream(self):
+        if self.node_id is None:
+            raise TypeError("Unable to start pipewire stream. node_id is None")
+        obj_serial = pipewire_util.get_obj_serial(self.node_id)
+        self.pipewire_stream = PipewireStream(obj_serial)
+        self.pipewire_stream.start()
+
+    def stop_pipewire_stream(self):
+        if self.pipewire_stream is None:
+            return
+        self.pipewire_stream.stop_loop()
+        self.pipewire_stream.join()
+        self.pipewire_stream = None
+
+    def grab(self):
+        # Construct Image from the data obtained using pipewire
+        curr_frame = pipewire_util.get_curr_frame()
+
+        if not curr_frame["data"]:
+            logger.debug("No Frame available")
+            return None
+
+        stream_format = self.pipewire_stream.video_format or "BGRX"  # ty: ignore[missing-union-attribute]
+
+        img = Image.frombytes(
+            "RGB",
+            (curr_frame["width"], curr_frame["height"]),
+            curr_frame["data"],
+            "raw",
+            stream_format
+        )
+
+        return img
 
 class ScreenShot:
 
@@ -251,115 +322,22 @@ class ScreenShot:
         os.remove(filepath)  # noqa: PTH107
         return img
 
-# -------- retrieve obj serial from node id --------------
-# old cffi implementation; new one found in pipewire_util c extension
-
-# def make_registry_handle(fct_name, extra_data):
-
-#     def cb(obj_id, permissions, obj_type, version, props):
-#         if extra_data["node_id"] and obj_id != extra_data["node_id"]:
-#             pipewire.lib.pw_main_loop_quit(extra_data["loop"])
-#             return
-
-#         logger.debug("object: id:%s type:%s/%s", obj_id, pipewire.ffi.string(obj_type).decode(), version)
-
-#         for i in range(props.n_items):
-#             if pipewire.ffi.string(props.items[i].key) != b"object.serial":
-#                 continue
-#             extra_data["result"] = pipewire.ffi.string(props.items[i].value)
-#             logger.debug("%s: %s", pipewire.ffi.string(props.items[i].key), pipewire.ffi.string(props.items[i].value))
-#             break
-
-#         pipewire.lib.pw_main_loop_quit(extra_data["loop"])
-
-#     return pipewire.ffi.new_handle({fct_name: cb})
-
-
-# def get_obj_serial(node_id=None):
-#     registry_listener = pipewire.ffi.new("struct spa_hook *")
-#     registry_events = pipewire.ffi.new("struct pw_registry_events *")
-#     registry_events.version = pipewire.lib.PW_VERSION_REGISTRY_EVENTS
-#     setattr(registry_events, "global", pipewire.lib.py_cb_pw_registry_event_global)
-
-#     pipewire.lib.pw_init(pipewire.ffi.NULL, pipewire.ffi.NULL)
-
-#     loop = pipewire.lib.pw_main_loop_new(pipewire.ffi.NULL)
-#     context = pipewire.lib.pw_context_new(pipewire.lib.pw_main_loop_get_loop(loop), pipewire.ffi.NULL, 0)
-
-#     core = pipewire.lib.pw_context_connect(context, pipewire.ffi.NULL, 0)
-
-#     registry = pipewire.lib.pw_core_get_registry(core, pipewire.lib.PW_VERSION_REGISTRY, 0)
-
-#     cb_data = {
-#         "loop": loop,
-#         "node_id": node_id,
-#         "result": None,
-#     }
-#     cb_handle = make_registry_handle("global", cb_data)
-
-#     pipewire.lib.pw_registry_add_listener(registry, registry_listener, registry_events, cb_handle)
-
-#     pipewire.lib.pw_main_loop_run(loop)
-
-#     pipewire.lib.pw_proxy_destroy(pipewire.ffi.cast("struct pw_proxy *", registry))
-#     pipewire.lib.pw_core_disconnect(core)
-#     pipewire.lib.pw_context_destroy(context)
-#     pipewire.lib.pw_main_loop_destroy(loop)
-
-#     return cb_data["result"]
-
-
-# -------------- access pipewire stream to get frames -------------------
-
-
-class PipewireStream(threading.Thread):
-
-    def __init__(self, node_serial):
-        super().__init__()
-        self.width, self.height = 0, 0
-        self.loop = None
-        self.node_serial = node_serial
-        self.video_format: str | None = None
-        self.curr_frame = None
-
-    def stop_loop(self):
-        pipewire_util.stop_stream()
-
-    def run(self) -> None:
-        self.video_format = pipewire_util.start_stream(str(self.node_serial)).upper()
-        logger.info("Stream video format: %s", self.video_format)
-
-
 # --------- function called from util.screenshot --------------
 
 screencast = ScreenCast(restore_token=None)
 screenshot = ScreenShot()
-pipewire_stream = None
 
 def capture_screenshot(save_path: os.PathLike | str | None = None, win = None, screen_region: tuple | None = None, img_format: str = "WebP", max_resolution: str = "1080p"):
     container = save_path or BytesIO()
 
-    if pipewire_stream is None and screenshot.available:
+    if screencast.pipewire_stream is None and screenshot.available:
         img = screenshot.grab()
     elif screencast.available:
-        # construct Image from the data obtained using pipewire
-        # TODO: get format from pipewire
-        curr_frame = pipewire_util.get_curr_frame()
-
-        if not curr_frame["data"]:
-            logger.debug("No Frame available")
-            return None
-
-        stream_format = pipewire_stream.video_format or "BGRX"  # ty: ignore[missing-union-attribute]
-
-        img = Image.frombytes(
-            "RGB",
-            (curr_frame["width"], curr_frame["height"]),
-            curr_frame["data"],
-            "raw",
-            stream_format
-        )
+        img = screencast.grab()
     else:
+        return None
+
+    if img is None:
         return None
 
     if screen_region:  # noqa: SIM108
@@ -381,6 +359,8 @@ def capture_screenshot(save_path: os.PathLike | str | None = None, win = None, s
     img.save(container, format=img_format)
     return container
 
+# --------- functions called from GUI --------------
+
 def set_sources():
     if not screencast.available:
         # TODO: inform user
@@ -393,26 +373,20 @@ def set_sources():
     screencast.close_session()
 
 def start_screencapture(src_type: str = "WINDOW"):
-    global pipewire_stream  # noqa: PLW0603
 
     if not screencast.available:
         # TODO: inform user
         return
 
     screencast.new_session(src_type)
-    obj_serial = pipewire_util.get_obj_serial(screencast.node_id)
-    pipewire_stream = PipewireStream(obj_serial)
-    pipewire_stream.start()
+    screencast.start_pipewire_stream()
     logger.info("Screencapture started")
 
 def stop_screencapture():
-    global pipewire_stream  # noqa: PLW0603
 
-    if pipewire_stream is None:
+    if screencast.pipewire_stream is None:
         return
 
-    pipewire_stream.stop_loop()
-    pipewire_stream.join()
-    pipewire_stream = None
+    screencast.stop_pipewire_stream()
     screencast.close_session()
     logger.info("Screencapture stopped")
