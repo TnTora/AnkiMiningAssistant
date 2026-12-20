@@ -248,8 +248,8 @@ class ScreenCast:
         curr_frame = pipewire_util.get_curr_frame()
 
         if not curr_frame["data"]:
-            logger.debug("No Frame available")
-            return None
+            logger.error("No Frame available")
+            raise RuntimeError("No frame available from ScreenCast pipewire stream")
 
         stream_format = self.pipewire_stream.video_format or "BGRX"  # ty: ignore[missing-union-attribute]
 
@@ -310,14 +310,15 @@ class ScreenShot:
         conn.close()
 
         if response != 0:
-            # raise exception for failure
-            # TODO: create custom error and/or decide wheter to retry or close the connection
             msg = f"Screenshot failed."
             raise PortalError(msg, interface="org.freedesktop.portal.Screenshot", err_code=response)
+
         logger.debug("ScreenShot grab results: %s", results)
+
         # use unquote to restore possible encoded
         filepath = unquote(urlparse(results["uri"][1]).path)
         img = Image.open(filepath)
+
         # remove original file
         os.remove(filepath)  # noqa: PTH107
         return img
@@ -335,10 +336,7 @@ def capture_screenshot(save_path: os.PathLike | str | None = None, win = None, s
     elif screencast.available:
         img = screencast.grab()
     else:
-        return None
-
-    if img is None:
-        return None
+        raise RuntimeError("No screenshot method available.")
 
     if screen_region:  # noqa: SIM108
         img = img.crop(screen_region)

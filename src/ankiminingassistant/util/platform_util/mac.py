@@ -159,14 +159,16 @@ def capture_screenshot(  # noqa: C901, PLR0915
     finish = threading.Event()
     file_data = None
     container = save_path if save_path is not None else BytesIO()
+    err: Exception | None = None
     pool = NSAutoreleasePool.alloc().init()
 
-    def shareable_content_completion_handler(shareable_content, error):
-        nonlocal container
+    def shareable_content_completion_handler(shareable_content, error):  # noqa: PLR0915
+        nonlocal container, err
         logger.debug("shareable_content_completion_handler")
 
         if error is not None:
             logger.error("shareable_content_completion_handler: %s", error)
+            err = RuntimeError(f"shareable_content_completion_handler: {error}")
             finish.set()
             return
 
@@ -230,11 +232,12 @@ def capture_screenshot(  # noqa: C901, PLR0915
         )
 
     def capture_image_completion_handler(image, error):
-        nonlocal file_data, container
+        nonlocal file_data, container, err
         logger.debug("capture_image_completion_handler")
 
         if error is not None:
             logger.error("capture_image_completion_handler: %s", error)
+            err = RuntimeError(f"capture_image_completion_handler: {error}")
             finish.set()
             return
 
@@ -261,4 +264,8 @@ def capture_screenshot(  # noqa: C901, PLR0915
 
     finish.wait()
     del pool
+
+    if err is not None:
+        raise err
+
     return container if file_data is not None else None

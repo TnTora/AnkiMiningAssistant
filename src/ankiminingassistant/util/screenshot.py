@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from util import database
 from util.database import GeneralSettings, ImageSettings, imagedb, sessionsdb
+from util.logging_setup import get_logger
 from util.platform_util import capture_screenshot
 from util.shared import RecordingContext, RecordingState
 
@@ -14,6 +15,8 @@ if TYPE_CHECKING:
     from os import PathLike
 
     from util.platform_util import Window
+
+logger = get_logger()
 
 win: "Window | None" = None
 
@@ -89,7 +92,11 @@ def _take_screenshot(curr_time: datetime | None = None, wait_sec: float | None =
         )
         screen_region = tuple(int(ImageSettings.pixel_ratio*(a+b)) for a, b in zip(screen_region, offsets, strict=True))
 
-    tmp_img = capture_screenshot(save_path, win, screen_region=screen_region, img_format=ImageSettings.format)
+    try:
+        tmp_img = capture_screenshot(save_path, win, screen_region=screen_region, img_format=ImageSettings.format)
+    except Exception as e:
+        logger.exception("Screenshot failed")
+        return
 
     if isinstance(tmp_img, BytesIO):
         images_tmp.append(ImageStored(img_bytesIO=tmp_img, time=curr_time))
