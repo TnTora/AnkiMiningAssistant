@@ -53,12 +53,12 @@ model = ONNX_Vad(path=Path(__file__).resolve().parent.parent.parent / "assets/si
 
 
 class AudioInterval:
-    __slots__ = ["data", "vad", "timestamp"]
+    __slots__ = ["data", "vad", "time"]
 
-    def __init__(self, data: np.ndarray, vad: float, timestamp: float | None = None) -> None:
+    def __init__(self, data: np.ndarray, vad: float, time: datetime | None = None) -> None:
         self.data: np.ndarray = data
         self.vad: float = vad
-        self.timestamp: float = timestamp or time()
+        self.time: datetime = time or datetime.now()
 
 
 class InactiveInterval:
@@ -93,7 +93,8 @@ class AudioBuffer:
 
     def load_from_db(self) -> None:
         for data, vad, timestamp in audiodb.load_buffer_intervals():
-            self.update(data, vad, timestamp)
+            _time = datetime.fromtimestamp(timestamp)
+            self.update(data, vad, _time)
         for start, end in audiodb.load_inactive_intervals():
             start_time = datetime.fromtimestamp(start)
             try:
@@ -107,10 +108,11 @@ class AudioBuffer:
                 )
             )
 
-    def update(self, new_audio: np.ndarray, new_vad: float, timestamp: float | None = None) -> None:
-        new_interval = AudioInterval(data=new_audio, vad=new_vad, timestamp=timestamp)
+    def update(self, new_audio: np.ndarray, new_vad: float, time: datetime | None = None) -> None:
+
+        new_interval = AudioInterval(data=new_audio, vad=new_vad, time=time)
         self.deque.append(new_interval)
-        if database.db_update_manager:
+        if self.is_primary and database.db_update_manager:
             database.db_update_manager.put(("audio", new_interval))
 
     def __iter__(self) -> Iterator[AudioInterval]:
@@ -211,17 +213,20 @@ class AudioBuffer:
         return offset
 
     @classmethod
-    def pause(cls) -> None:
-        if RecordingContext.state == RecordingState.STOPPED:
+    def pause(cls, new_state: RecordingState = RecordingState.STOPPED) -> None:
+        if RecordingContext.state != RecordingState.RECORDING:
             return
-        RecordingContext.state = RecordingState.STOPPED
-        curr_time = datetime.now()
-        RecordingContext.last_active_date = curr_time
+        RecordingContext.state = new_state
+
+        #Get last active time from primary buffer
+        last_active_time = buffers["primary"].deque[-1].time
+        RecordingContext.last_active_date = last_active_time
 
         threshold = RecordingContext.last_active_date - RecordingContext.total_offset - GeneralSettings.storage_time_limit
         cls.trim_inactive_intervals(threshold)
 
-        new_inactive_interval = InactiveInterval(start_time=curr_time)
+        inactive_interval_start = last_active_time + timedelta(seconds=AudioSettings.interval_duration)
+        new_inactive_interval = InactiveInterval(start_time=inactive_interval_start)
         cls.inactive_intervals.append(new_inactive_interval)
         audiodb.add_inactive_interval(new_inactive_interval)
 
@@ -242,6 +247,7 @@ class AudioBuffer:
 
     @classmethod
     def resume(cls, offset_sec: float = 0) -> None:
+        curr_time = datetime.now()
         offset = timedelta(seconds=offset_sec)
 
         RecordingContext.state = RecordingState.RECORDING
@@ -249,7 +255,7 @@ class AudioBuffer:
         # cls.last_active_date = None
 
         if cls.inactive_intervals and cls.inactive_intervals[-1].end_time is None:
-            cls.inactive_intervals[-1].end_time = datetime.now() - offset
+            cls.inactive_intervals[-1].end_time = curr_time - offset
             RecordingContext.total_offset += (cls.inactive_intervals[-1].end_time - cls.inactive_intervals[-1].start_time)
             audiodb.update_inactive_interval(cls.inactive_intervals[-1])
 
@@ -260,13 +266,14 @@ class AudioBuffer:
         for interval in reversed(cls.inactive_intervals):
             if interval.start_time > final_time:
                 continue
-            if interval.end_time and final_time < interval.end_time:
-                offset += interval.end_time - final_time
-                continue
 
             if interval.end_time is None:
                 if interval.start_time < line_time:
                     return None
+                continue
+
+            if final_time < interval.end_time:
+                offset += final_time - interval.start_time
                 continue
 
             if interval.start_time < line_time < interval.end_time:
@@ -305,7 +312,7 @@ class AudioBuffer:
         save_path: "str | PathLike | None" = None,
     ) -> tuple["deque[AudioInterval] | str | PathLike | None", int | None, int | None]:
 
-        line_start = None
+        logger.debug("extract_line_audio: line_time = %s, next_line_time =  %s", line_time.timestamp(), next_line_time.timestamp() if next_line_time else None)
         line_end = None
 
         if RecordingContext.state != RecordingState.RECORDING:
@@ -325,6 +332,8 @@ class AudioBuffer:
             logger.info("No audio at line timestamp")
             return None, None, None
 
+        logger.debug("extract_line_audio: curr_time = %s, timing_adjustment = %s", curr_time.timestamp(), timing_adjustment.total_seconds())
+
         if next_line_time is not None:
             line_audio_length = (next_line_time - line_time) - AudioBuffer.get_timing_adjustment(next_line_time, line_time)  # ty:ignore[unsupported-operator]
         else:
@@ -332,20 +341,20 @@ class AudioBuffer:
 
         line_start = len(data_copy) - int(((curr_time - line_time) - timing_adjustment).total_seconds() // AudioSettings.interval_duration)
 
+        logger.debug("extract_line_audio: line_start_time = %s, line_start = %s", ((curr_time - line_time) - timing_adjustment).total_seconds(), line_start)
+
         if line_end is None:
             line_end = line_start + int(line_audio_length.total_seconds() // AudioSettings.interval_duration)
 
         last_active_interval = line_end
 
-        j: int = line_start + 1
-        for i in islice(data_copy, line_start+1, line_end):
-            j += 1
-            if i.vad > AudioSettings.vad_threshold:
-                last_active_interval = j
+        for i, interval in enumerate(islice(data_copy, line_start+1, line_end)):
+            if interval.vad > AudioSettings.vad_threshold:
+                last_active_interval = (line_start + 1) + i
 
-        padding: int = int((AudioSettings.padding / 1000) / AudioSettings.interval_duration)
-        line_start: int = max(line_start - padding, 0)
-        line_end: int = min(last_active_interval + padding, line_end)
+        padding = int((AudioSettings.padding / 1000) / AudioSettings.interval_duration)
+        line_start = max(line_start - padding, 0)
+        line_end = min((last_active_interval+1) + padding, line_end)
 
         if save_path:
             with sf.SoundFile(file=save_path, mode="w", channels=self.channels, samplerate=AudioSettings.samplerate) as f:
@@ -379,13 +388,14 @@ class recordAudioBuffer(threading.Thread):
         secondary_buffer: AudioBuffer = buffers["secondary"]
 
         self.PAUSE = 0
-        AudioBuffer.resume()
 
         record_worker = recordingThread(self.audio_input)
         record_worker.start()
 
         data_queue = record_worker.queue
         record_worker.recording_started.wait()
+        AudioBuffer.resume()
+
         logger.info("Start monitoring")
 
         while True:
@@ -407,6 +417,7 @@ class recordAudioBuffer(threading.Thread):
             speech_prob = model(_data, AudioSettings.samplerate)
 
             if speech_prob < AudioSettings.vad_threshold and RecordingContext.state == RecordingState.RECORDING:
+                #TODO: skip when continous recording is on
                 self.PAUSE += 1
             else:
                 self.PAUSE = 0
@@ -424,7 +435,7 @@ class recordAudioBuffer(threading.Thread):
                 logger.info("Pause monitoring")
                 # print(f"{datetime.now().strftime('%H_%M_%S')}: {self.PAUSE = }, {self.PAUSE*AudioSettings.interval_duration}")
                 secondary_buffer.deque.clear()
-                AudioBuffer.pause()
+                AudioBuffer.pause(new_state=RecordingState.PAUSED)
                 continue
 
             buffer.update(_data, speech_prob)

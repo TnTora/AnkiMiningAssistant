@@ -258,7 +258,7 @@ class AudioDB:
     @classmethod
     def insert_audio_gen(cls, audio_buffer: "Iterable[audio.AudioInterval]", channels: int):
         for interval in audio_buffer:
-            if interval.timestamp <= cls.last_loaded_timestamp:
+            if interval.time.timestamp() <= cls.last_loaded_timestamp:
                 continue
             # print(f"self.last_loaded_timestamp: {self.last_loaded_timestamp}; interval.timestamp: {interval.timestamp}")
 
@@ -267,7 +267,7 @@ class AudioDB:
             with sf.SoundFile(temp_audio, mode="w", format=cls.audio_format, channels=channels, samplerate=AudioSettings.samplerate) as f:
                 f.write(interval.data)
 
-            yield ("interval", temp_audio.getbuffer(), interval.vad, interval.timestamp)
+            yield ("interval", temp_audio.getbuffer(), interval.vad, interval.time.timestamp())
 
 
     def store_buffer_intervals(self, buffer: "audio.AudioBuffer") -> None:
@@ -281,7 +281,7 @@ class AudioDB:
                     DELETE FROM audio
                     WHERE type = 'interval'
                     AND timestamp < ?
-                """, (buffer[0].timestamp, ))
+                """, (buffer[0].time.timestamp(), ))
 
                 conn.executemany("""
                     INSERT INTO audio (type, data, vad, timestamp)
