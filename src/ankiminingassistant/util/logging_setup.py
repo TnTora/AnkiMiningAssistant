@@ -5,7 +5,7 @@ logger_name = "app_logger"
 formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
 
 
-def setup_logger():
+def setup_logger() -> None:
     logger = logging.getLogger(logger_name)
     logger.setLevel(logging.DEBUG)
 
@@ -27,7 +27,7 @@ def add_file_handler_to_logger(config_path: Path) -> None:
     logger.addHandler(fh)
 
 
-def get_logger():
+def get_logger() -> logging.Logger:
     logger = logging.getLogger(logger_name)
     if not any(isinstance(x, logging.StreamHandler) for x in logger.handlers):
         setup_logger()
