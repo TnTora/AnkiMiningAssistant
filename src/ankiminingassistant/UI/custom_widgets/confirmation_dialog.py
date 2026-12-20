@@ -46,6 +46,7 @@ else:
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from util.anki import FoundLine
     from util.screenshot import ImageStored
 
 
@@ -82,7 +83,7 @@ class AlertDialog(QDialog):
 
 class SelectLineDialog(QDialog):
 
-    def __init__(self, found_lines):
+    def __init__(self, found_lines: "Sequence[FoundLine]"):
         super().__init__()
         self.lines = found_lines
 
@@ -106,7 +107,7 @@ class SelectLineDialog(QDialog):
         self.list_font.setPointSize(20)
         self.line_list.setFont(self.list_font)
         self.line_list.setSpacing(5)
-        self.line_list.addItems([f"{a["line"].time}: {a["line"].text}" for a in self.lines])
+        self.line_list.addItems([f"{found.line.time}: {found.line.text}" for found in self.lines])
 
         self.main_layout = QVBoxLayout()
         self.main_layout.addWidget(self.main_label)

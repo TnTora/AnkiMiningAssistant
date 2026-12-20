@@ -23,7 +23,7 @@ from . import sockets as util_sockets
 
 if TYPE_CHECKING:
     from collections import deque
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
 
 logger = get_logger()
@@ -61,6 +61,9 @@ class AnkiNote:
         if isinstance(other, AnkiNote):
             return self.nid == other.nid
         return False
+
+    def __hash__(self) -> int:
+        return hash(self.nid)
 
     def update(self, fields: dict[str, str], tags: list[str] | None = None) -> None:
         if not fields:
@@ -193,7 +196,7 @@ def get_note_info(note: int) -> dict[str, Any]:
     return infos
 
 
-def estimate_last_interval(buffer_copy: "deque[audio.AudioInterval] | list[audio.AudioInterval]") -> tuple[int, int] | None:
+def estimate_last_interval(buffer_copy: "Sequence[audio.AudioInterval]") -> tuple[int, int] | None:
     """
     Estimate timings for last voiced interval.
 
@@ -268,25 +271,49 @@ def manual_update_note(*, update_img: bool = True, update_audio: bool = True) ->
         # update_note(AnkiContext.last_note.nid, update_fields)
 
 
-def search_linesdb(sentence: str) -> dict[str, Any] | None:
-    found_lines = []
-    found = False
+class FoundLine:
 
-    text_copy = copy(util_sockets.text_stored)
+    def __init__(self, line: util_sockets.LineStored, next_line_time: datetime | None) -> None:
+        self.line = line
+        self.next_line_time = next_line_time
 
-    for line in text_copy:
 
-        if found:
-            found_lines[-1]["next"] = line
-            found = False
+def manual_line_selection(idxs: "Sequence[int]") -> FoundLine:
+    #TODO: add customizable separator between multiple lines
+    text_copy: list[util_sockets.LineStored] = list(util_sockets.text_stored.deque)
+    tmp_line = util_sockets.LineStored(text="", time=datetime.now())
 
-        substring_idx = line.text.find(sentence)
+    for i in idxs:
+        curr_line = text_copy[i]
+        tmp_line.text += " " + curr_line.text
+        tmp_line.time = min(tmp_line.time, curr_line.time)
 
-        if substring_idx == -1:
-            continue
+    selected_line = FoundLine(tmp_line, None)
 
-        found_lines.append({"line": line, "next": None})
-        found = True
+    if len(text_copy) > idxs[-1]+1:
+        selected_line.next_line_time = text_copy[idxs[-1]+1].time
+
+    return selected_line
+
+
+def search_linesdb(sentence: str) -> FoundLine | None:
+
+    text_copy = copy(util_sockets.text_stored.deque)
+
+    if not text_copy:
+        return None
+
+    # check every line except the last
+    found_lines = [
+        FoundLine(line, next_line.time)
+        for line, next_line in zip(text_copy, islice(text_copy, 1, len(text_copy)), strict=False)
+        if line.text.find(sentence) >= 0
+    ]
+
+    # check the last line
+    last_line = text_copy.pop()
+    if last_line.text.find(sentence) >= 0:
+        found_lines.append(FoundLine(last_line, None))
 
     if not found_lines:
         anki_signals.note_update_info.emit(f"No matches found for:\n{sentence}")
@@ -303,25 +330,35 @@ def search_linesdb(sentence: str) -> dict[str, Any] | None:
 
     return selected_line
 
-def find_line_images(line_dict: dict) -> list:
+
+def find_line_images(found_line: FoundLine) -> list:
     images = []
     for img in screenshot.images_tmp:
-        if img.time < line_dict["line"].time:
+        if img.time < found_line.line.time:
             continue
-        if line_dict["next"] and img.time > line_dict["next"].time:
+        if found_line.next_line_time and img.time > found_line.next_line_time:
             break
         images.append(img)
     return images
 
-def note_update_confirmation(images: list, selected_line: dict, next_line_time: datetime | None = None, *, save_path: str | Path, update_audio: bool) -> tuple | None:
+
+def note_update_confirmation(
+        note: AnkiNote,
+        images: list,
+        selected_line: FoundLine,
+        *,
+        save_path: str | Path,
+        update_audio: bool
+    ) -> tuple | None:
+
     buffer_copy = None
     audio_interval = None
     if update_audio:
-        line_audio = audio.buffers["primary"].extract_line_audio(selected_line["line"].time, next_line_time)
+        line_audio = audio.buffers["primary"].extract_line_audio(selected_line.line.time, selected_line.next_line_time)
         buffer_copy: deque[audio.AudioInterval] | None = line_audio[0]
         audio_interval = line_audio[1:]
 
-    line_update = selected_line["line"].text.replace(AnkiContext.last_note.SentenceClean, AnkiContext.last_note.Sentence)  # ty:ignore[unresolved-attribute]
+    line_update = selected_line.line.text.replace(note.SentenceClean, note.Sentence)
 
     anki_signals.note_update_confirm.emit(images, buffer_copy, audio_interval, line_update)
     res = anki_signals.wait_result()
@@ -355,14 +392,14 @@ def auto_update_note(*, update_img: bool = True, update_audio: bool = True, conf
     curr_time = datetime.now()
 
     if util_sockets.selected_idxs:
-        selected_line = util_sockets.manual_line_selection(util_sockets.selected_idxs)
+        selected_line = manual_line_selection(util_sockets.selected_idxs)
     else:
         selected_line = search_linesdb(AnkiContext.last_note.SentenceClean)
 
     if selected_line is None:
         return
 
-    next_line_time = selected_line["next"].time if selected_line["next"] else None
+    # next_line_time = selected_line["next"].time if selected_line["next"] else None
 
     images = find_line_images(selected_line) if update_img else []
 
@@ -370,19 +407,22 @@ def auto_update_note(*, update_img: bool = True, update_audio: bool = True, conf
     audio_path = Path(AnkiSettings.media_dir) / f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3"
 
     if confirmation:
-        res = note_update_confirmation(images, selected_line, next_line_time=next_line_time, save_path=audio_path, update_audio=update_audio)
+        res = note_update_confirmation(
+            AnkiContext.last_note, images, selected_line,
+            save_path=audio_path, update_audio=update_audio
+        )
         if res is None:
             return
         line_audio, selected_img, line_update = res
         update_fields[AnkiSettings.sentence[AnkiContext.last_note.noteType]] = line_update
     else:
         if update_audio:
-            line_audio = audio.buffers["primary"].extract_line_audio(selected_line["line"].time, next_line_time, save_path=audio_path)
+            line_audio = audio.buffers["primary"].extract_line_audio(selected_line.line.time, selected_line.next_line_time, save_path=audio_path)
 
         selected_img = images[0] if images else None
 
-        if selected_line["line"].text != AnkiContext.last_note.SentenceClean:
-            line_update = selected_line["line"].text.replace(AnkiContext.last_note.SentenceClean, AnkiContext.last_note.Sentence)
+        if selected_line.line.text != AnkiContext.last_note.SentenceClean:
+            line_update = selected_line.line.text.replace(AnkiContext.last_note.SentenceClean, AnkiContext.last_note.Sentence)
             update_fields[AnkiSettings.sentence[AnkiContext.last_note.noteType]] = line_update
 
     if selected_img:

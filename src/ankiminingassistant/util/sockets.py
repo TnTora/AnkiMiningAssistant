@@ -41,7 +41,7 @@ socket_signals = SocketsSignals()
 class LineStored:
     __slots__ = ["text", "time"]
 
-    def __init__(self, text: str, time: datetime | None) -> None:
+    def __init__(self, text: str, time: datetime | None = None) -> None:
         self.text: str = text
         self.time: datetime = time or datetime.now()
 
@@ -72,6 +72,7 @@ class LinesTempStorage:
         threshold = last_active_date - RecordingContext.total_offset - GeneralSettings.storage_time_limit
         while self.deque:
             if self.deque[0].time < threshold:
+                #TODO: send signal to remove line from gui
                 self.deque.popleft()
             else:
                 break
@@ -84,19 +85,6 @@ class LinesTempStorage:
 
 
 text_stored = LinesTempStorage()
-
-
-def manual_line_selection(idxs: tuple | list) -> dict:
-    text_copy = list(text_stored.deque)
-    tmp_line = LineStored(text="", time=datetime.now())
-    for i in idxs:
-        curr_line = text_copy[i]
-        tmp_line.text += " " + curr_line.text
-        tmp_line.time = min(tmp_line.time, curr_line.time)
-    selected_line = {"line": tmp_line, "next": None}
-    if len(text_copy) > idxs[-1]+1:
-        selected_line["next"] = text_copy[idxs[-1]+1]
-    return selected_line
 
 
 class WebsocketManagerThread(threading.Thread):
