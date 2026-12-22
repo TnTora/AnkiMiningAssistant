@@ -108,12 +108,13 @@ class AudioBuffer:
                 )
             )
 
-    def update(self, new_audio: np.ndarray, new_vad: float, time: datetime | None = None) -> None:
+    def update(self, new_audio: np.ndarray, new_vad: float, time: datetime) -> None:
 
         new_interval = AudioInterval(data=new_audio, vad=new_vad, time=time)
         self.deque.append(new_interval)
         if self.is_primary and database.db_update_manager:
             database.db_update_manager.put(("audio", new_interval))
+            self.update_inactive_interval_end(time)
 
     def __iter__(self) -> Iterator[AudioInterval]:
         return self.deque.__iter__()
@@ -244,20 +245,17 @@ class AudioBuffer:
 
         del cls.inactive_intervals[:remove_up_to]
 
+    @classmethod
+    def update_inactive_interval_end(cls, end_time: datetime) -> None:
+        if cls.inactive_intervals and cls.inactive_intervals[-1].end_time is None:
+            cls.inactive_intervals[-1].end_time = end_time
+            RecordingContext.total_offset += (cls.inactive_intervals[-1].end_time - cls.inactive_intervals[-1].start_time)
+            audiodb.update_inactive_interval(cls.inactive_intervals[-1])
 
     @classmethod
     def resume(cls, offset_sec: float = 0) -> None:
-        curr_time = datetime.now()
-        offset = timedelta(seconds=offset_sec)
-
         RecordingContext.state = RecordingState.RECORDING
         RecordingContext.last_active_date = None
-        # cls.last_active_date = None
-
-        if cls.inactive_intervals and cls.inactive_intervals[-1].end_time is None:
-            cls.inactive_intervals[-1].end_time = curr_time - offset
-            RecordingContext.total_offset += (cls.inactive_intervals[-1].end_time - cls.inactive_intervals[-1].start_time)
-            audiodb.update_inactive_interval(cls.inactive_intervals[-1])
 
     @classmethod
     def get_timing_adjustment(cls, final_time: datetime, line_time: datetime, *, allow_inactive: bool = False) -> timedelta | None:

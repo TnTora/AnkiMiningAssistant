@@ -103,6 +103,9 @@ def _startMonitoring(audio_input) -> None:
     screenshot.screenshot_manager = screenshot.ScreenshotManager(interval=settings.image.capture_interval)
     screenshot.screenshot_manager.start()
 
+    util_sockets.ws_server = util_sockets.WebsocketManagerThread(ws_port=settings.general.ws_port, listen_urls=settings.general.listen_urls)
+    util_sockets.ws_server.start()
+
 
 def _stopMonitoring() -> None:
 
@@ -120,6 +123,9 @@ def _stopMonitoring() -> None:
         database.db_update_manager.stop()
         database.db_update_manager.join()
         database.db_update_manager = None
+
+    if util_sockets.ws_server:
+        util_sockets.ws_server.stop_server()
 
 
 if is_wayland:
@@ -1103,22 +1109,11 @@ def main() -> None:
     if aggr_id is not None:
         destroyAggregateDevice(aggr_id, tap_id)
 
-    # if audio.record_audio_buffer:
-    #     audio.record_audio_buffer.stop_recording()
-    #     audio.record_audio_buffer.join()
-    #     audio.record_audio_buffer = None
-
-    # if screenshot.screenshot_manager:
-    #     screenshot.screenshot_manager.stop_recording()
-    #     screenshot.screenshot_manager.join()
-    #     screenshot.screenshot_manager = None
     stopMonitoring()
 
     if window.player_state.playing and window.player:
         window.player.stop()
 
-    if util_sockets.ws_server:
-        util_sockets.ws_server.stop_server()
 
     # update_all_dbs()
 
