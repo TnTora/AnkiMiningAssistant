@@ -395,7 +395,11 @@ class recordAudioBuffer(threading.Thread):
     def resume_recording(self) -> None:
         self.PAUSE = 0
         if RecordingContext.state == RecordingState.PAUSED:
-            self.resume_rec.set()
+            buffers["primary"].deque.extend(buffers["secondary"].deque)
+            AudioBuffer.resume(offset_sec=len(buffers["secondary"])*AudioSettings.interval_duration)
+            AudioBuffer.update_inactive_interval_end(buffers["secondary"].deque[0].time)
+            logger.info("Resume monitoring")
+
 
     def run(self) -> None:
         buffer: AudioBuffer = buffers["primary"]
@@ -420,36 +424,41 @@ class recordAudioBuffer(threading.Thread):
                 model.reset()
                 break
 
-            if self.resume_rec.is_set():
-                buffer.deque.extend(secondary_buffer.deque)
-                AudioBuffer.resume(offset_sec=len(secondary_buffer)*AudioSettings.interval_duration)
-                self.resume_rec = threading.Event()
-                logger.info("Resume monitoring")
-
             _data = data_queue.get()
+            received_time = datetime.now()
 
             speech_prob = model(_data, AudioSettings.samplerate)
-
-            if speech_prob < AudioSettings.vad_threshold and RecordingContext.state == RecordingState.RECORDING:
-                #TODO: skip when continous recording is on
-                self.PAUSE += 1
-            else:
-                self.PAUSE = 0
-                if RecordingContext.state == RecordingState.PAUSED and AudioSettings.resume_on_detected_voice:
-                    AudioBuffer.resume()
 
             # print(f"prob: {speech_prob};    PAUSE: {self.PAUSE*AudioSettings.interval_duration}; {datetime.now().timestamp()}")
             # logger.debug("PAUSE: %s (%s); speech_prob: %s", self.PAUSE, self.PAUSE*AudioSettings.interval_duration, speech_prob)
 
-            if RecordingContext.state == RecordingState.PAUSED:
-                secondary_buffer.update(_data, speech_prob)
-                continue
+            if not sessionsdb.current_session["continuous_recording"]:
+                if speech_prob < AudioSettings.vad_threshold:
+                    audio_signals.vad_state.emit(1)
+                    if RecordingContext.state == RecordingState.RECORDING:
+                        self.PAUSE += 1
+                else:
+                    audio_signals.vad_state.emit(2)
+                    self.PAUSE = 0
+                    if RecordingContext.state == RecordingState.PAUSED:
+                        AudioBuffer.resume()
 
-            if AudioSettings.pause_threshold < self.PAUSE*AudioSettings.interval_duration and not sessionsdb.current_session["continuous_recording"]:
-                logger.info("Pause monitoring")
-                # print(f"{datetime.now().strftime('%H_%M_%S')}: {self.PAUSE = }, {self.PAUSE*AudioSettings.interval_duration}")
-                secondary_buffer.deque.clear()
-                AudioBuffer.pause(new_state=RecordingState.PAUSED)
-                continue
+                if RecordingContext.state == RecordingState.PAUSED:
+                    secondary_buffer.update(_data, speech_prob, received_time)
+                    continue
 
-            buffer.update(_data, speech_prob)
+                if AudioSettings.pause_threshold < self.PAUSE*AudioSettings.interval_duration:
+                    logger.info("Pause monitoring")
+                    # print(f"{datetime.now().strftime('%H_%M_%S')}: {self.PAUSE = }, {self.PAUSE*AudioSettings.interval_duration}")
+                    secondary_buffer.deque.clear()
+                    secondary_buffer.update(_data, speech_prob, received_time)
+                    AudioBuffer.pause(new_state=RecordingState.PAUSED)
+                    continue
+            elif speech_prob < AudioSettings.vad_threshold:
+                #TODO: emit signal to indicate no voice
+                audio_signals.vad_state.emit(1)
+            else:
+                #TODO: emit signal to indicate voice activation
+                audio_signals.vad_state.emit(2)
+
+            buffer.update(_data, speech_prob, received_time)
