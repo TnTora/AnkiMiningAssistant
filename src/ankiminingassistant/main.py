@@ -4,6 +4,8 @@ from pathlib import Path
 from time import sleep
 from typing import TYPE_CHECKING
 
+from UI.custom_widgets.status_indicator import StatusIndicator
+
 if (main_path := Path(__file__).parent.resolve()) not in sys.path:
     sys.path.insert(0, str(main_path))
     # print(*sys.path, sep="\n")
@@ -42,6 +44,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSlider,
+    QStackedWidget,
     QStatusBar,
     QToolButton,
     QVBoxLayout,
@@ -54,7 +57,7 @@ from UI.custom_widgets.confirmation_dialog import (
     SelectLineDialog,
 )
 from UI.settings_gui import SettingsWindow
-from util import anki, audio, database, screenshot
+from util import anki, audio, database, screenshot, shared
 from util import sockets as util_sockets
 from util.database import (
     audiodb,
@@ -405,7 +408,17 @@ class MainWindow(QMainWindow):
             self.set_check_setting_slot_gen("preview_note")
         )
 
+        self.monitoring_button = QPushButton("Start Monitoring")
+        self.monitoring_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.monitoring_button.released.connect(self.toggleMonitoring)
+        self.monitoring_button.setEnabled(False)
+
+        self.play_button = QPushButton("Play")
+        self.play_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.play_button.released.connect(self.playAudio)
+
         self.audio_slider = QSlider()
+        # self.audio_slider.setSizePolicy(QSizePolicy.Policy.MinimumExpanding, QSizePolicy.Policy.Fixed)
         self.audio_slider.setMinimum(0)
         self.audio_slider.setMaximum(10000)
         self.audio_slider.setValue(0)
@@ -414,13 +427,51 @@ class MainWindow(QMainWindow):
         self.audio_slider.sliderPressed.connect(self.slider_pressed)
         self.audio_slider.sliderReleased.connect(self.slider_released)
 
-        self.play_button = QPushButton("Play")
-        self.play_button.released.connect(self.playAudio)
+
+        self.player_widget = QWidget()
+        self.player_h_layout = QHBoxLayout()
+        self.player_h_layout.setContentsMargins(0, 0, 0, 0)
+        self.player_h_layout.addWidget(self.play_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.player_h_layout.addWidget(self.audio_slider)
+        self.player_h_layout.setStretchFactor(self.audio_slider, 2)
+        self.player_widget.setLayout(self.player_h_layout)
+
+
+        self.monitoring_status = StatusIndicator("Status: ", shared.signals.monitoring_state)
+        self.vad_status = StatusIndicator("Voice: ", audio.audio_signals.vad_state)
+        self.screenshot_status = StatusIndicator("Screenshots: ", screenshot.signals.screenshot_state)
+
+
+        self.monitoring_status_widgets = QWidget()
+        # self.monitoring_status_widgets.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Maximum)
+        self.monitoring_status_h_layout = QHBoxLayout()
+        self.monitoring_status_h_layout.setContentsMargins(0, 0, 0, 0)
+        self.monitoring_status_h_layout.setSpacing(10)
+        # AlignRight since StatusIndicator inverts layout
+        self.monitoring_status_h_layout.addWidget(self.monitoring_status, alignment=Qt.AlignmentFlag.AlignRight)
+        self.monitoring_status_h_layout.addWidget(self.vad_status, alignment=Qt.AlignmentFlag.AlignRight)
+        self.monitoring_status_h_layout.addWidget(self.screenshot_status, alignment=Qt.AlignmentFlag.AlignRight)
+        self.monitoring_status_h_layout.setStretchFactor(self.screenshot_status, 1)
+        self.monitoring_status_widgets.setLayout(self.monitoring_status_h_layout)
+
+
+        self.monitoring_status_player_stacked = QStackedWidget()
+        self.monitoring_status_player_stacked.setContentsMargins(0, 0, 0, 0)
+        self.monitoring_status_player_stacked.setSizePolicy(QSizePolicy.Policy.MinimumExpanding, QSizePolicy.Policy.Maximum)
+        self.monitoring_status_player_stacked.addWidget(self.player_widget)
+        self.monitoring_status_player_stacked.addWidget(self.monitoring_status_widgets)
+        self.monitoring_status_player_stacked.setCurrentWidget(self.player_widget)
+
+        # self.monitoring_status_player_stacked.setStyleSheet("""
+        #     background-color: #e28204;
+        # """)
+
 
         self.show_lines_label = ClickableLabel("∨ Hide Lines")  # noqa: RUF001
         self.show_lines_label.clicked.connect(self.toggle_lines)
         self.settings_button = QPushButton("Settings")
         self.settings_button.released.connect(self.open_config)
+
 
         self.listwidget = QListWidget()
         self.list_font = QFont()
@@ -438,10 +489,6 @@ class MainWindow(QMainWindow):
         if not self.lines_shown:
             self.show_lines_label.setText("> Show Lines")
             self.listwidget.hide()
-
-        self.monitoring_button = QPushButton("Start Monitoring")
-        self.monitoring_button.released.connect(self.toggleMonitoring)
-        self.monitoring_button.setEnabled(False)
 
         # --------------------------------------------------------------------------------------
         # ------------- Building Layout --------------------------------------------------------
@@ -512,15 +559,18 @@ class MainWindow(QMainWindow):
         self.top_right_vbox.addLayout(self.button_layout)
         self.top_right_vbox.addWidget(self.anki_box)
 
-        self.player_h_layout = QHBoxLayout()
-        self.player_h_layout.addWidget(self.monitoring_button)
-        self.player_h_layout.addWidget(self.play_button)
-        self.player_h_layout.addWidget(self.audio_slider)
+        self.monitoring_bar_h_layout = QHBoxLayout()
+        self.monitoring_bar_h_layout.setSpacing(5)
+        self.monitoring_bar_h_layout.setContentsMargins(0, 0, 0, 0)
+        self.monitoring_bar_h_layout.addWidget(self.monitoring_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.monitoring_bar_h_layout.addWidget(self.monitoring_status_player_stacked)
+        self.monitoring_bar_h_layout.setStretchFactor(self.monitoring_status_player_stacked, 1)
+
 
         self.right_vbox = QVBoxLayout()
         self.right_vbox.setContentsMargins(10, 0, 0, 0)
         self.right_vbox.addLayout(self.top_right_vbox)
-        self.right_vbox.addLayout(self.player_h_layout)
+        self.right_vbox.addLayout(self.monitoring_bar_h_layout)
 
         self.top_row = QHBoxLayout()
         self.top_row.setContentsMargins(20, 0, 20, 0)
@@ -542,50 +592,16 @@ class MainWindow(QMainWindow):
         self.main_layout.addLayout(self.middle_row)
         self.main_layout.addWidget(self.listwidget)
 
-        status_margin = 10 if "mac" in QApplication.style().name() else 0
-
-        status_style = f"""
-            QCheckBox::indicator:!enabled{{
-                background-color: #e50000;
-                border: 1px solid #e50000;
-                border-radius: 5px;
-                width: 9px;
-                height: 9px;
-                margin-right:{status_margin}px;
-            }}
-            QCheckBox::indicator:checked:!enabled{{
-                background-color: #27b700;
-                border: 1px solid #27b700;
-            }}
-            QCheckBox::indicator:indeterminate:!enabled{{
-                background-color: #e28204;
-                border: 1px solid #e28204;
-            }}
-            QCheckBox:!enabled{{
-                color: {self.palette().color(QPalette.ColorRole.Text).name()};
-            }}
-        """
 
         self.status_bar = QStatusBar()
-        self.status_bar.setStyleSheet(status_style)
         self.setStatusBar(self.status_bar)
 
-        self.anki_status = QCheckBox("Anki: ")
-        self.anki_status.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.anki_status.setTristate(True)
-        self.anki_status.setEnabled(False)
-        self.anki_status.setCheckState(Qt.CheckState.Unchecked)
-        # self.anki_status.setStyleSheet(status_style)
-
-        self.ws_status = QCheckBox("WS: ")
-        self.ws_status.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.ws_status.setTristate(True)
-        self.ws_status.setEnabled(False)
-        self.ws_status.setCheckState(Qt.CheckState.Unchecked)
-        # self.ws_status.setStyleSheet(status_style)
+        self.anki_status = StatusIndicator("Anki: ", anki.anki_signals.anki_status)
+        self.ws_status = StatusIndicator("WS: ", util_sockets.socket_signals.ws_state)
 
         self.listeners_status = {}
 
+        # self.status_bar.addPermanentWidget(self.vad_status)
         self.status_bar.addPermanentWidget(self.anki_status)
         self.status_bar.addPermanentWidget(self.ws_status)
 
@@ -616,11 +632,9 @@ class MainWindow(QMainWindow):
         else:
             self.audio_input_select.setCurrentText("**No Input Selected**")
 
-        util_sockets.socket_signals.ws_state.connect(self.update_ws_status)
         util_sockets.socket_signals.listener_state.connect(self.update_listener_status)
         util_sockets.socket_signals.line_received.connect(self.update_listwidget)
 
-        anki.anki_signals.anki_status.connect(self.update_anki_status)
         anki.anki_signals.last_note_changed.connect(self.update_anki_note_info)
         anki.anki_signals.note_update_info.connect(self.openAlertDialog)
         anki.anki_signals.note_update_select_line.connect(self.openLineSelectionDialog)
@@ -640,25 +654,19 @@ class MainWindow(QMainWindow):
             self.update_worker.signals.update_apps.connect(self.update_apps_combo)
             self.update_worker.signals.update_windows.connect(self.update_windows_combo)
 
-        # Start the main websocket server and handle the connections that will listen for new lines
-        util_sockets.ws_server = util_sockets.WebsocketManagerThread(ws_port=settings.general.ws_port, listen_urls=settings.general.listen_urls)
-        util_sockets.ws_server.start()
-
         anki.start_monitoring_anki()
 
     def add_listeners_status(self):
         for url in settings.general.listen_urls:
             if url in self.listeners_status:
                 continue
+
             if not self.listeners_status:
-                tmp_status = QCheckBox("Listening: ")
+                tmp_status = StatusIndicator("Listening: ")
             else:
-                tmp_status = QCheckBox()
-            tmp_status.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-            tmp_status.setTristate(True)
-            tmp_status.setEnabled(False)
+                tmp_status = StatusIndicator()
+
             tmp_status.setToolTip(url)
-            tmp_status.setCheckState(Qt.CheckState.Unchecked)
 
             self.listeners_status[url] = tmp_status
             self.status_bar.addPermanentWidget(tmp_status)
@@ -705,13 +713,11 @@ class MainWindow(QMainWindow):
             return
         self.listeners_status[url].setCheckState(Qt.CheckState(state))
 
-    @Slot(int)
-    def update_ws_status(self, state: int) -> None:
-        self.ws_status.setCheckState(Qt.CheckState(state))
-
-    @Slot(int)
-    def update_anki_status(self, state: int) -> None:
-        self.anki_status.setCheckState(Qt.CheckState(state))
+    def update_status_slot_gen(self, status_widget: QCheckBox):
+        @Slot(int)
+        def update_status(state: int) -> None:
+            status_widget.setCheckState(Qt.CheckState(state))
+        return update_status
 
     @Slot(object)
     def update_listwidget(self, line) -> None:
@@ -987,6 +993,8 @@ class MainWindow(QMainWindow):
             self.audio_input_select.setDisabled(True)
             self.screen_region_check.setDisabled(True)
             self.screen_region_button.setDisabled(True)
+            self.continuous_recording.setDisabled(True)
+            self.monitoring_status_player_stacked.setCurrentWidget(self.monitoring_status_widgets)
             startMonitoring(audio_input=self.audio_input)
         else:
             stopMonitoring()
@@ -996,6 +1004,8 @@ class MainWindow(QMainWindow):
             self.audio_input_select.setDisabled(False)
             self.screen_region_check.setDisabled(False)
             self.screen_region_button.setDisabled(False)
+            self.continuous_recording.setDisabled(False)
+            self.monitoring_status_player_stacked.setCurrentWidget(self.player_widget)
 
     @Slot(str)
     def openAlertDialog(self, txt: str) -> None:
@@ -1067,8 +1077,7 @@ class MainWindow(QMainWindow):
 
 
 def update_all_dbs() -> None:
-    # TODO: update some dbs while the app is running
-    # TODO: create window to show user saving progress
+    # TODO: Consider deleting
     logger.info("Updating database...")
     logger.info("Saving settings...")
     settings.store_settings()

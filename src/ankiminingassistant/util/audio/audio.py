@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Literal, overload
 
 import numpy as np
 import soundfile as sf
+from PySide6.QtCore import QObject, Signal
 
 from util import database
 from util.custom_typings import AudioInputDevice
@@ -50,6 +51,21 @@ buffers: dict[str, "AudioBuffer"] = {}
 record_audio_buffer: "recordAudioBuffer | None" = None
 
 model = ONNX_Vad(path=Path(__file__).resolve().parent.parent.parent / "assets/silero_vad.onnx")
+
+
+class AudioSignals(QObject):
+    """
+    Signals to communicate with main window.
+
+    VAD State: 0 - error,
+               1 - no voice detected,
+               2 - voice detected
+    """
+
+    vad_state = Signal(int)
+
+
+audio_signals = AudioSignals()
 
 
 class AudioInterval:
@@ -217,7 +233,7 @@ class AudioBuffer:
     def pause(cls, new_state: RecordingState = RecordingState.STOPPED) -> None:
         if RecordingContext.state != RecordingState.RECORDING:
             return
-        RecordingContext.state = new_state
+        RecordingContext.set_state(new_state)
 
         #Get last active time from primary buffer
         last_active_time = buffers["primary"].deque[-1].time
@@ -254,7 +270,7 @@ class AudioBuffer:
 
     @classmethod
     def resume(cls, offset_sec: float = 0) -> None:
-        RecordingContext.state = RecordingState.RECORDING
+        RecordingContext.set_state(RecordingState.RECORDING)
         RecordingContext.last_active_date = None
 
     @classmethod

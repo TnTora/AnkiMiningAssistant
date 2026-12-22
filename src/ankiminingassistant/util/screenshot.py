@@ -5,6 +5,8 @@ from io import BytesIO
 from time import sleep
 from typing import TYPE_CHECKING
 
+from PySide6.QtCore import QObject, Signal
+
 from util import database
 from util.database import GeneralSettings, ImageSettings, imagedb, sessionsdb
 from util.logging_setup import get_logger
@@ -19,6 +21,19 @@ if TYPE_CHECKING:
 logger = get_logger()
 
 win: "Window | None" = None
+
+class ScreenshotSignals(QObject):
+    """
+    Signals to communicate with main window.
+
+    Screenshot State: 0 - ERROR,
+                      1 - TAKING SCREENSHOT,
+                      2 - SUCCESS
+    """
+
+    screenshot_state = Signal(int)
+
+signals = ScreenshotSignals()
 
 
 class ImageStored:
@@ -96,10 +111,12 @@ def _take_screenshot(curr_time: datetime | None = None, wait_sec: float | None =
         tmp_img = capture_screenshot(save_path, win, screen_region=screen_region, img_format=ImageSettings.format)
     except Exception as e:
         logger.exception("Screenshot failed")
+        signals.screenshot_state.emit(0)
         return
 
     if isinstance(tmp_img, BytesIO):
         images_tmp.append(ImageStored(img_bytesIO=tmp_img, time=curr_time))
+        signals.screenshot_state.emit(2)
 
 
 def take_screenshot() -> threading.Thread:
@@ -120,6 +137,7 @@ class ScreenshotManager(threading.Thread):
 
     def run(self) -> None:
         while True:
+            signals.screenshot_state.emit(1)
             if self.stop_rec.is_set():
                 break
             if RecordingContext.state == RecordingState.RECORDING:
