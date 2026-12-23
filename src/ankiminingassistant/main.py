@@ -95,7 +95,11 @@ logger = get_logger()
 
 def _startMonitoring(audio_input) -> None:
 
-    database.db_update_manager = database.DBUpdateManager(database.database_path, audio.buffers["primary"])
+    database.db_update_manager = database.DBUpdateManager(
+        database.database_path,
+        audio.buffers["primary"],
+        util_sockets.text_stored
+    )
     database.db_update_manager.start()
 
     audio.record_audio_buffer = audio.recordAudioBuffer(audio_input)
@@ -631,7 +635,8 @@ class MainWindow(QMainWindow):
             self.audio_input_select.setCurrentText("**No Input Selected**")
 
         util_sockets.socket_signals.listener_state.connect(self.update_listener_status)
-        util_sockets.socket_signals.line_received.connect(self.update_listwidget)
+        util_sockets.socket_signals.line_received.connect(self.add_line_listwidget)
+        util_sockets.socket_signals.line_deleted.connect(self.remove_line_listwidget)
 
         anki.anki_signals.last_note_changed.connect(self.update_anki_note_info)
         anki.anki_signals.note_update_info.connect(self.openAlertDialog)
@@ -718,8 +723,14 @@ class MainWindow(QMainWindow):
         return update_status
 
     @Slot(object)
-    def update_listwidget(self, line) -> None:
+    def add_line_listwidget(self, line) -> None:
         self.listwidget.addItem(line.text)
+
+    @Slot(int)
+    def remove_line_listwidget(self, line_idx) -> None:
+        item = self.listwidget.takeItem(line_idx)
+        if item:
+            del item
 
     @Slot(str, str)
     def update_anki_note_info(self, expression: str, sentence: str) -> None:

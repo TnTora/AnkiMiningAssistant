@@ -519,10 +519,11 @@ class SessionDB:
 class DBUpdateManager(threading.Thread):
     STOP = object()
 
-    def __init__(self, db_path: Path, audio_buffer: "audio.AudioBuffer") -> None:
+    def __init__(self, db_path: Path, audio_buffer: "audio.AudioBuffer", text_buffer: "LinesTempStorage") -> None:
         super().__init__()
         self.db_path = db_path
         self.audio_buffer = audio_buffer
+        self.text_buffer = text_buffer
         self.update_threshold = 100 # number of audio intervals that trigger the update each interval last 32ms
         self.msgs = queue.Queue()
         self.to_add: DBPendingUpdates = {
@@ -552,6 +553,7 @@ class DBUpdateManager(threading.Thread):
         start_time = last_active_date - RecordingContext.total_offset - GeneralSettings.storage_time_limit
         logger.debug("Updating DB: threshold=%s, total_offset = %s, last_active_date = %s", start_time, RecordingContext.total_offset, last_active_date)
         self.audio_buffer.trim_inactive_intervals(start_time)
+        self.text_buffer.trim_extra()
         with closing(sqlite3.connect(self.db_path)) as conn:
             with conn:
                 # ----- DELETE ---------

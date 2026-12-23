@@ -33,6 +33,7 @@ class SocketsSignals(QObject):
     ws_state = Signal(int)
     listener_state = Signal(str, int)
     line_received = Signal(object)
+    line_deleted = Signal(int)
 
 
 socket_signals = SocketsSignals()
@@ -63,7 +64,7 @@ class LinesTempStorage:
         self.deque.append(x)
         if database.db_update_manager:
             database.db_update_manager.put(("lines", x))
-        self.trim_extra()
+        # self.trim_extra()
         socket_signals.line_received.emit(x)
 
     def trim_extra(self) -> None:
@@ -72,7 +73,7 @@ class LinesTempStorage:
         threshold = last_active_date - RecordingContext.total_offset - GeneralSettings.storage_time_limit
         while self.deque:
             if self.deque[0].time < threshold:
-                #TODO: send signal to remove line from gui
+                socket_signals.line_deleted.emit(0)
                 self.deque.popleft()
             else:
                 break
