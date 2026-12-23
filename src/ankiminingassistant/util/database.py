@@ -140,6 +140,7 @@ class Settings:
         if isinstance(old_value, timedelta) and isinstance(new_value, (int, float)):
             setattr(section_class, option, timedelta(seconds=new_value))
         elif (old_value is not None) and (type(old_value) is not type(new_value)):
+            # Consider raising an error
             return
         else:
             setattr(section_class, option, new_value)

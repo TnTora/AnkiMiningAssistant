@@ -4,8 +4,6 @@ from pathlib import Path
 from time import sleep
 from typing import TYPE_CHECKING
 
-from UI.custom_widgets.status_indicator import StatusIndicator
-
 if (main_path := Path(__file__).parent.resolve()) not in sys.path:
     sys.path.insert(0, str(main_path))
     # print(*sys.path, sep="\n")
@@ -50,7 +48,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from UI.custom_widgets import CalibrationDialog, RegionSelect
+from UI.custom_widgets import CalibrationDialog, RegionSelect, StatusIndicator
 from UI.custom_widgets.confirmation_dialog import (
     AlertDialog,
     NotePreviewDialog,
