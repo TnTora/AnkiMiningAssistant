@@ -41,6 +41,8 @@ class AudioBar(QWidget):
 
         super().__init__()
         # zoom from 1 to 32
+        self.zoom_min = 1
+        self.zoom_max = 32
         self.zoom: int = 3
 
         self.main_unit = 1

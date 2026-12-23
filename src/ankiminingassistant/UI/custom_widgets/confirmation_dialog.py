@@ -286,10 +286,15 @@ class NotePreviewDialog(QDialog):
 
             self.zoom_slider = QSlider()
             self.zoom_slider.setOrientation(Qt.Orientation.Horizontal)
-            self.zoom_slider.setMinimum(1)
-            self.zoom_slider.setMaximum(32)
+            # self.zoom_slider.setMinimum(1)
+            # self.zoom_slider.setMaximum(32)
+            # self.zoom_slider.setValue(self.audio_bar.zoom)
+            self.zoom_slider.setMinimum(0)
+            self.zoom_slider.setMaximum(31)
+            self.zoom_slider.setValue(self.audio_bar.zoom_max - self.audio_bar.zoom)
             self.zoom_slider.setFixedWidth(100)
-            self.zoom_slider.setValue(self.audio_bar.zoom)
+            # self.zoom_slider.setInvertedAppearance(True)
+
             self.zoom_slider.valueChanged.connect(
                 self.update_zoom
             )
@@ -425,7 +430,8 @@ class NotePreviewDialog(QDialog):
             self.scroll_audio.ensureVisible(int(cursor_x), 0)
 
     @Slot(int)
-    def update_zoom(self, value) -> None:
+    def update_zoom(self, value: int) -> None:
+        value = self.audio_bar.zoom_max - value
         self.audio_bar.setZoom(value)
         self.scroll_audio.ensureVisible(int(self.audio_bar.left_handle_x), 0, xmargin=self.scroll_audio.width()-100)
 
