@@ -793,7 +793,13 @@ class MainWindow(QMainWindow):
         self.session_select.setCurrentIndex(list(sessionsdb.sessions_dict.keys()).index(new_session_name))
 
     def del_session(self) -> None:
-        sessionsdb.delete_session(self.session_select.currentText())
+        curr_session = self.session_select.currentText()
+
+        alert = AlertDialog(f"Delete session '{curr_session}'?", cancel=True)
+        if not alert.exec():
+            return
+
+        sessionsdb.delete_session(curr_session)
         self.session_select.clear()
         self.session_select.addItems(list(sessionsdb.sessions_dict.keys()))
 
