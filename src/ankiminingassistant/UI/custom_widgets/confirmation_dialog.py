@@ -425,7 +425,7 @@ class NotePreviewDialog(QDialog):
         else:
             self.audio_bar.setPlayerCursor(cursor)
 
-        cursor_x = 2+(cursor)*5/self.audio_bar.zoom
+        cursor_x = self.audio_bar.spacing_px + self.audio_bar.interval_w_px/2 + cursor/self.audio_bar.zoom * self.audio_bar.interval_and_spacing_px
         if self.player_state.playing:
             self.scroll_audio.ensureVisible(int(cursor_x), 0)
 

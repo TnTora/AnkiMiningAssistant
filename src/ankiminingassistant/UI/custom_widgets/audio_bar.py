@@ -23,6 +23,7 @@ from util.database import settings
 
 
 def calculate_rms(a):
+    """Estimate loudness of audio interval."""
     return np.sqrt(np.mean(np.square(a), axis=0))
 
 
@@ -30,6 +31,14 @@ class AudioBar(QWidget):
 
     player_cursor_updated = Signal(int)
     zoom_changed = Signal(int)
+
+    # zoom from 1 to 32
+    zoom_min = 1
+    zoom_max = 32
+
+    interval_w_px = 3
+    spacing_px = 2
+    interval_and_spacing_px = interval_w_px + spacing_px
 
     def __init__(
         self,
@@ -40,21 +49,19 @@ class AudioBar(QWidget):
     ) -> None:
 
         super().__init__()
-        # zoom from 1 to 32
-        self.zoom_min = 1
-        self.zoom_max = 32
         self.zoom: int = 3
 
         self.main_unit = 1
         self.sub_unit = 0.1
-        one_sec_interval_px = 5/(settings.audio.interval_duration*self.zoom)
-        self.sub_unit_px = round(self.sub_unit * one_sec_interval_px)
+        self.one_sec_interval_px = self.interval_and_spacing_px/(settings.audio.interval_duration*self.zoom)
+        self.sub_unit_px = round(self.sub_unit * self.one_sec_interval_px)
         self.main_unit_px = round(self.main_unit/self.sub_unit) * self.sub_unit_px
 
         self.audio_data = audio_data
         self.total_intervals: int = len(self.audio_data)
         self.zoomed_out_intervals: int = ceil(self.total_intervals/self.zoom)
-        w: int = (self.zoomed_out_intervals * 5) + 2
+
+        w: int = self.spacing_px + (self.zoomed_out_intervals * self.interval_and_spacing_px)
         self.setFixedWidth(w)
         self.setFixedHeight(h)
 
@@ -67,9 +74,9 @@ class AudioBar(QWidget):
         self.left_handle: int = start_interval
         self.right_handle: int = end_interval
 
-        self.left_handle_x: int | float = 2+(self.left_handle)*5/self.zoom
-        self.right_handle_x: int | float = 5+(self.right_handle)*5/self.zoom
-        self.handle_pressed = None
+        self.left_handle_x: int | float = self.spacing_px + self.left_handle/self.zoom * self.interval_and_spacing_px
+        self.right_handle_x: int | float = self.interval_and_spacing_px + self.right_handle/self.zoom * self.interval_and_spacing_px
+        self._handle_pressed = None
 
         self.playable = False
         self.player_cursor = -1
@@ -116,9 +123,11 @@ class AudioBar(QWidget):
             return
         self.zoom = scale
         self.zoomed_out_intervals: int = ceil(self.total_intervals/self.zoom)
+
         self.intervals_rms_vad = np.empty((self.zoomed_out_intervals, 2))
         self.intervals_rms_vad.fill(None)
-        w = (self.zoomed_out_intervals * 5) + 2
+
+        w = self.spacing_px + (self.zoomed_out_intervals * self.interval_and_spacing_px)
         self.setFixedWidth(w)
         self.update_units()
         self.update()
@@ -145,8 +154,8 @@ class AudioBar(QWidget):
         """Set values for left_handle and right_handle delimiting selection."""
         self.left_handle = start
         self.right_handle = end
-        self.left_handle_x = 2+(self.left_handle)*5/self.zoom
-        self.right_handle_x = 5+(self.right_handle)*5/self.zoom
+        self.left_handle_x = self.spacing_px + self.left_handle/self.zoom * self.interval_and_spacing_px
+        self.right_handle_x = self.interval_and_spacing_px + self.right_handle/self.zoom * self.interval_and_spacing_px
 
         if self.playable:
             self.player_cursor = start
@@ -160,35 +169,38 @@ class AudioBar(QWidget):
     # TODO: change cursor when close to handles
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        if self.left_handle is None:
-            return
+        # if self.left_handle is None:
+        #     return
         if event.button() != Qt.MouseButton.LeftButton:
             return
+
         pos_x = event.pos().x()
+
         if abs(pos_x - self.player_cursor_x) < 5:  # noqa: PLR2004
-            self.handle_pressed = "player"
+            self._handle_pressed = "player"
         elif abs(pos_x - self.left_handle_x) < 10:  # noqa: PLR2004
-            self.handle_pressed = "left"
+            self._handle_pressed = "left"
         elif abs(pos_x - self.right_handle_x) < 10:  # noqa: PLR2004
-            self.handle_pressed = "right"
+            self._handle_pressed = "right"
         elif self.left_handle_x < pos_x < self.right_handle_x:
-            self.handle_pressed = "selection"
+            self._handle_pressed = "selection"
             self.old_mouse_pos_x = pos_x
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
             return
-        if self.handle_pressed in ["player", "selection"] and self.playable:
+        if self._handle_pressed in ["player", "selection"] and self.playable:
             self.player_cursor_updated.emit(self.player_cursor)
-        self.handle_pressed = None
+        self._handle_pressed = None
         self.old_mouse_pos_x = None
 
     def move_left_handle(self, new_pos: float) -> None:
-        if new_pos > self.right_handle_x - 6:
-            self.left_handle = int((self.right_handle_x - 6 - 2)*self.zoom/5)
+        if new_pos > self.right_handle_x - self.interval_and_spacing_px:
+            # self.left_handle = int((self.right_handle_x - self.interval_and_spacing_px - self.interval_w_px)*self.zoom/self.interval_and_spacing_px)
+            self.left_handle = self.right_handle - 1
         else:
-            # self.left_handle_x = 2+(self.left_handle)*5/self.zoom
-            self.left_handle = max(int((new_pos - 2)*self.zoom/5), 0)
+            # self.left_handle_x = self.spacing_px + self.left_handle/self.zoom * self.interval_and_spacing_px
+            self.left_handle = max(int((new_pos - self.spacing_px)*self.zoom/self.interval_and_spacing_px), 0)
 
         if new_pos > self.player_cursor_x and self.playable:
             self.player_cursor = self.left_handle
@@ -196,10 +208,11 @@ class AudioBar(QWidget):
         self.update()
 
     def move_right_handle(self, new_pos: float) -> None:
-        if new_pos < self.left_handle_x + 6:
-            self.right_handle = int((self.left_handle_x + 6 - 2)*self.zoom/5)
+        if new_pos < self.left_handle_x + self.interval_and_spacing_px:
+            # self.right_handle = int((self.left_handle_x + self.interval_and_spacing_px - self.spacing_px)*self.zoom/self.interval_and_spacing_px)
+            self.right_handle = self.left_handle + 1
         else:
-            self.right_handle = min(int((new_pos - 2)*self.zoom/5), self.total_intervals)
+            self.right_handle = min(int((new_pos - self.spacing_px)*self.zoom/self.interval_and_spacing_px), self.total_intervals)
 
         if new_pos < self.player_cursor_x and self.playable:
             self.player_cursor = self.right_handle
@@ -209,7 +222,7 @@ class AudioBar(QWidget):
     def move_player_cursor(self, new_pos: float) -> None:
         min_interval = self.left_handle or 0
         max_interval = self.right_handle or self.total_intervals
-        tmp_interval = int((new_pos + 6 - 2)*self.zoom/5)
+        tmp_interval = int((new_pos - (self.spacing_px + self.interval_w_px/2)) * self.zoom/self.interval_and_spacing_px)
 
         if tmp_interval < min_interval:
             self.player_cursor = min_interval
@@ -225,7 +238,7 @@ class AudioBar(QWidget):
             return
 
         diff_x = new_pos - self.old_mouse_pos_x
-        diff = round(diff_x*self.zoom/5)
+        diff = round(diff_x * self.zoom/self.interval_and_spacing_px)
         self.old_mouse_pos_x = new_pos
 
         if self.left_handle+diff < 0:
@@ -245,17 +258,17 @@ class AudioBar(QWidget):
 
         pos_x = event.pos().x()
 
-        if self.handle_pressed == "left":
+        if self._handle_pressed == "left":
             self.move_left_handle(pos_x)
-        elif self.handle_pressed == "right":
+        elif self._handle_pressed == "right":
             self.move_right_handle(pos_x)
-        elif self.handle_pressed == "player":
+        elif self._handle_pressed == "player":
             self.move_player_cursor(pos_x)
-        elif self.handle_pressed == "selection":
+        elif self._handle_pressed == "selection":
             self.move_selection_box(pos_x)
 
-    def to_seconds(self, pixels: float) -> float:
-        return (pixels-2)/5*settings.audio.interval_duration*self.zoom
+    def to_seconds_from_end(self, pixels: float) -> float:
+        return (self.width() - pixels - self.spacing_px)/self.one_sec_interval_px
 
     def update_units(self) -> None:
         if self.zoom < 5:  # noqa: PLR2004
@@ -271,8 +284,8 @@ class AudioBar(QWidget):
             self.main_unit = 5
             self.sub_unit = 2.5
 
-        one_sec_interval_px = 5/(settings.audio.interval_duration*self.zoom)
-        self.sub_unit_px = round(self.sub_unit * one_sec_interval_px)
+        self.one_sec_interval_px = self.interval_and_spacing_px/(settings.audio.interval_duration*self.zoom)
+        self.sub_unit_px = round(self.sub_unit * self.one_sec_interval_px)
         self.main_unit_px = round(self.main_unit/self.sub_unit) * self.sub_unit_px
 
     def draw_bars(self, painter: QPainter, start_idx: int, end_idx: int) -> None:
@@ -294,7 +307,7 @@ class AudioBar(QWidget):
         brush_voice.setColor(voice_color)
         brush_voice.setStyle(Qt.BrushStyle.SolidPattern)
 
-        bar_x_pos = 2 + start_idx*5
+        bar_x_pos = self.spacing_px + start_idx*self.interval_and_spacing_px
 
         for i in range(start_idx, end_idx):
             rms, vad = self.intervals_rms_vad[i]
@@ -308,8 +321,8 @@ class AudioBar(QWidget):
 
             bar_heigth = (rms/self.peak) * (painter.device().height()-6)
             bar_y_pos = (painter.device().height() - bar_heigth)/2
-            painter.drawRoundedRect(QRectF(bar_x_pos, bar_y_pos, 3, bar_heigth), 1, 3)
-            bar_x_pos += 5
+            painter.drawRoundedRect(QRectF(bar_x_pos, bar_y_pos, self.interval_w_px, bar_heigth), 1, 3)
+            bar_x_pos += self.interval_and_spacing_px
 
     def draw_selection_box(self, painter: QPainter) -> None:
         selection_color_pen = QColor(252, 115, 10)
@@ -324,8 +337,8 @@ class AudioBar(QWidget):
         brush.setColor(selection_color_brush)
         painter.setBrush(brush)
 
-        selection_w = (3 + (self.right_handle - self.left_handle)*5)/self.zoom
-        self.left_handle_x = 2+(self.left_handle)*5/self.zoom
+        selection_w = (self.interval_w_px + (self.right_handle - self.left_handle)*self.interval_and_spacing_px)/self.zoom
+        self.left_handle_x = self.spacing_px + self.left_handle/self.zoom * self.interval_and_spacing_px
         self.right_handle_x = self.left_handle_x + selection_w
         painter.drawRect(QRectF(self.left_handle_x, 0, selection_w, painter.device().height()))
 
@@ -337,8 +350,7 @@ class AudioBar(QWidget):
         painter.setPen(pen)
 
         # Draw left timestamp
-        left_to_sec = self.to_seconds(self.left_handle_x)
-        left_to_sec = (self.total_intervals * settings.audio.interval_duration) - left_to_sec
+        left_to_sec = self.to_seconds_from_end(self.left_handle_x)
         left_msec = round((left_to_sec % 1)*1000)
         left_min, left_sec = divmod(left_to_sec, 60)
         left_time_str = f"-{int(left_min):02d}:{int(left_sec):02d}.{left_msec:03d} "
@@ -353,8 +365,7 @@ class AudioBar(QWidget):
         painter.drawText(left_txt_rect, left_time_str)
 
         # Draw rigth timestamp
-        right_to_sec = self.to_seconds(self.right_handle_x)
-        right_to_sec = (self.total_intervals * settings.audio.interval_duration) - right_to_sec
+        right_to_sec = max(self.to_seconds_from_end(self.right_handle_x), 0)
         right_msec = round((right_to_sec % 1)*1000)
         right_min, right_sec = divmod(right_to_sec, 60)
         right_time_str = f"-{int(right_min):02d}:{int(right_sec):02d}.{right_msec:03d} "
@@ -370,7 +381,7 @@ class AudioBar(QWidget):
         current_px = start_px
 
         while current_px < end_px:
-            if abs((current_px-2) % self.main_unit_px) < 0.01:  # noqa: PLR2004
+            if abs((self.width() - current_px - self.spacing_px) % self.main_unit_px) < 0.01:  # noqa: PLR2004
                 painter.drawLine(QPointF(current_px, 0), QPointF(current_px, 10))
             else:
                 painter.drawLine(QPointF(current_px, 0), QPointF(current_px, 5))
@@ -380,8 +391,8 @@ class AudioBar(QWidget):
     def paintEvent(self, event: QPaintEvent) -> None:
         # super().paintEvent(event)
 
-        start_idx = max(((event.rect().x()-2)//5)-10, 0)
-        end_idx = ((event.rect().x()+event.rect().width()-2)//5)+10
+        start_idx = max(((event.rect().x() - self.spacing_px)//self.interval_and_spacing_px)-10, 0)
+        end_idx = ((event.rect().x()+event.rect().width() - self.spacing_px)//self.interval_and_spacing_px)+10
         end_idx = min(end_idx, self.zoomed_out_intervals)
 
         if QApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark:
@@ -415,13 +426,12 @@ class AudioBar(QWidget):
             pen.setColor(player_cursor_color)
             pen.setWidth(1)
             painter.setPen(pen)
-            self.player_cursor_x = 3+(self.player_cursor)*5/self.zoom
+            self.player_cursor_x = self.spacing_px + self.interval_w_px/2 + self.player_cursor/self.zoom * self.interval_and_spacing_px
             painter.drawLine(QPointF(self.player_cursor_x, 0), QPointF(self.player_cursor_x, painter.device().height()))
 
-        # Draw timeline
-        start_px = floor((event.rect().x()-2)/self.sub_unit_px) * self.sub_unit_px + 2 - 5*self.sub_unit_px
-        start_px = max(2, floor(start_px))
-        end_px = event.rect().x()+event.rect().width()-2
+        # Draw timeline lined up with last interval
+        start_px = self.width() - floor((self.width() - event.rect().x() - self.spacing_px)/self.sub_unit_px) * self.sub_unit_px - self.spacing_px
+        end_px = event.rect().x()+event.rect().width()
         self.draw_timeline(painter, start_px, end_px)
 
         painter.end()
