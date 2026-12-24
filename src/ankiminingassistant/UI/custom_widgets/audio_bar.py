@@ -126,6 +126,7 @@ class AudioBar(QWidget):
         """Update zoom and attributes depending on its value."""
         if self.zoom == scale:
             return
+
         self.zoom = scale
         self.zoomed_out_intervals: int = ceil(self.total_intervals/self.zoom)
 
@@ -191,8 +192,10 @@ class AudioBar(QWidget):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
             return
+
         if self._handle_pressed in ["player", "selection"] and self.playable:
             self.player_cursor_updated.emit(self.player_cursor)
+
         self._handle_pressed = None
         self.old_mouse_pos_x = None
 
@@ -259,7 +262,8 @@ class AudioBar(QWidget):
     def update_mouse_cursor_shape(self, pos_x: int) -> None:
         if abs(pos_x - self.player_cursor_x) < self.mouse_press_max_distance_cursor:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
-        elif abs(pos_x - self.left_handle_x) < self.mouse_press_max_distance_handles or abs(pos_x - self.right_handle_x) < self.mouse_press_max_distance_handles:
+        elif (abs(pos_x - self.left_handle_x) < self.mouse_press_max_distance_handles
+              or abs(pos_x - self.right_handle_x) < self.mouse_press_max_distance_handles):
             self.setCursor(Qt.CursorShape.SizeHorCursor)
         elif self.left_handle_x < pos_x < self.right_handle_x:
             self.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -402,8 +406,7 @@ class AudioBar(QWidget):
 
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        # super().paintEvent(event)
-
+        # Draw only visible elements plus a few on either side.
         start_idx = max(((event.rect().x() - self.spacing_px)//self.interval_and_spacing_px)-10, 0)
         end_idx = ((event.rect().x()+event.rect().width() - self.spacing_px)//self.interval_and_spacing_px)+10
         end_idx = min(end_idx, self.zoomed_out_intervals)
@@ -423,7 +426,6 @@ class AudioBar(QWidget):
         painter.setBrush(brush)
 
         # Draw Background
-        # painter.drawRect(0, 0, painter.device().width(), painter.device().height())
         painter.drawRect(event.rect())
 
         # Draw audio intervals as bars
