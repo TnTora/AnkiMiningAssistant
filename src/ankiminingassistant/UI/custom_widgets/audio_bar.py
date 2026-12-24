@@ -40,6 +40,9 @@ class AudioBar(QWidget):
     spacing_px = 2
     interval_and_spacing_px = interval_w_px + spacing_px
 
+    mouse_press_max_distance_cursor = 5
+    mouse_press_max_distance_handles = 5
+
     def __init__(
         self,
         h: int,
@@ -49,6 +52,8 @@ class AudioBar(QWidget):
     ) -> None:
 
         super().__init__()
+        self.setMouseTracking(True)
+
         self.zoom: int = 3
 
         self.main_unit = 1
@@ -166,25 +171,22 @@ class AudioBar(QWidget):
     def getRange(self) -> tuple[int, int]:
         return self.left_handle, self.right_handle+1
 
-    # TODO: change cursor when close to handles
-
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        # if self.left_handle is None:
-        #     return
         if event.button() != Qt.MouseButton.LeftButton:
             return
 
         pos_x = event.pos().x()
 
-        if abs(pos_x - self.player_cursor_x) < 5:  # noqa: PLR2004
+        if abs(pos_x - self.player_cursor_x) < self.mouse_press_max_distance_cursor:
             self._handle_pressed = "player"
-        elif abs(pos_x - self.left_handle_x) < 10:  # noqa: PLR2004
+        elif abs(pos_x - self.left_handle_x) < self.mouse_press_max_distance_handles:
             self._handle_pressed = "left"
-        elif abs(pos_x - self.right_handle_x) < 10:  # noqa: PLR2004
+        elif abs(pos_x - self.right_handle_x) < self.mouse_press_max_distance_handles:
             self._handle_pressed = "right"
         elif self.left_handle_x < pos_x < self.right_handle_x:
             self._handle_pressed = "selection"
             self.old_mouse_pos_x = pos_x
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
@@ -195,9 +197,10 @@ class AudioBar(QWidget):
         self.old_mouse_pos_x = None
 
     def move_left_handle(self, new_pos: float) -> None:
-        if new_pos > self.right_handle_x - self.interval_and_spacing_px:
-            # self.left_handle = int((self.right_handle_x - self.interval_and_spacing_px - self.interval_w_px)*self.zoom/self.interval_and_spacing_px)
-            self.left_handle = self.right_handle - 1
+        # Mantain at least 3 times the max_distance to prevent elements interactive zones to overlap
+        min_intervals_diff = ceil(3*self.mouse_press_max_distance_handles/self.interval_and_spacing_px)*self.zoom
+        if new_pos > self.right_handle_x - 3*self.mouse_press_max_distance_handles:
+            self.left_handle = self.right_handle - min_intervals_diff
         else:
             # self.left_handle_x = self.spacing_px + self.left_handle/self.zoom * self.interval_and_spacing_px
             self.left_handle = max(int((new_pos - self.spacing_px)*self.zoom/self.interval_and_spacing_px), 0)
@@ -208,9 +211,10 @@ class AudioBar(QWidget):
         self.update()
 
     def move_right_handle(self, new_pos: float) -> None:
-        if new_pos < self.left_handle_x + self.interval_and_spacing_px:
-            # self.right_handle = int((self.left_handle_x + self.interval_and_spacing_px - self.spacing_px)*self.zoom/self.interval_and_spacing_px)
-            self.right_handle = self.left_handle + 1
+        # Mantain at least 3 times the max_distance to prevent elements interactive zones to overlap
+        min_intervals_diff = ceil(3*self.mouse_press_max_distance_handles/self.interval_and_spacing_px)*self.zoom
+        if new_pos < self.left_handle_x + 3*self.mouse_press_max_distance_handles:
+            self.right_handle = self.left_handle + min_intervals_diff
         else:
             self.right_handle = min(int((new_pos - self.spacing_px)*self.zoom/self.interval_and_spacing_px), self.total_intervals)
 
@@ -252,13 +256,22 @@ class AudioBar(QWidget):
             self.player_cursor += diff
         self.update()
 
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        if self.left_handle is None:
-            return
+    def update_mouse_cursor_shape(self, pos_x: int) -> None:
+        if abs(pos_x - self.player_cursor_x) < self.mouse_press_max_distance_cursor:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        elif abs(pos_x - self.left_handle_x) < self.mouse_press_max_distance_handles or abs(pos_x - self.right_handle_x) < self.mouse_press_max_distance_handles:
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+        elif self.left_handle_x < pos_x < self.right_handle_x:
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
 
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
         pos_x = event.pos().x()
 
-        if self._handle_pressed == "left":
+        if self._handle_pressed is None:
+            self.update_mouse_cursor_shape(pos_x)
+        elif self._handle_pressed == "left":
             self.move_left_handle(pos_x)
         elif self._handle_pressed == "right":
             self.move_right_handle(pos_x)
