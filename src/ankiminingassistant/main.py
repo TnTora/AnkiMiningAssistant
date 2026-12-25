@@ -282,13 +282,11 @@ class MainWindow(QMainWindow):
         # ------------- Creating Widgets -------------------------------------------------------
         # --------------------------------------------------------------------------------------
 
+        # ------------- Session GroupBox -------------------------------------------------------
+
         self.session_box = QGroupBox("Session")
         self.session_box.setFixedWidth(280)
         self.session_box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-
-        self.anki_box = QGroupBox("Anki")
-        self.anki_box.setMinimumWidth(370)
-        self.anki_box.setMaximumHeight(180)
 
         self.session_select = SessionComboBox()  #QComboBox()
         self.session_select.setEditable(True)
@@ -297,14 +295,12 @@ class MainWindow(QMainWindow):
         # self.session_select.focusOutEvent = self.update_session_name
 
         self.del_session_button = QPushButton("-")
-        self.del_session_button.setMinimumWidth(21)
-        self.del_session_button.setMaximumWidth(21)
+        self.del_session_button.setFixedWidth(self.session_select.sizeHint().height())
         self.del_session_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.del_session_button.released.connect(self.del_session)
 
         self.new_session_button = QPushButton("+")
-        self.new_session_button.setMinimumWidth(21)
-        self.new_session_button.setMaximumWidth(21)
+        self.new_session_button.setFixedWidth(self.session_select.sizeHint().height())
         self.new_session_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.new_session_button.released.connect(self.add_session)
 
@@ -330,9 +326,20 @@ class MainWindow(QMainWindow):
         self.audio_input_sel_label = QLabel("Audio Input: ")
 
         self.audio_input_select = QComboBox()
+        self.audio_input_select.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.audio_input_select.addItems([audio_input.name for audio_input in self.audio_inputs])
         self.audio_input_select.addItem("**No Input Selected**")
         self.audio_input_select.currentIndexChanged.connect(self.set_audio_input)
+
+        self.audio_input_refresh_button_font = QFont()
+        self.audio_input_refresh_button_font.setPixelSize(20)
+
+        self.audio_input_refresh_button = QPushButton("⟳")
+        self.audio_input_refresh_button.setFixedWidth(self.audio_input_select.sizeHint().height())
+        self.audio_input_refresh_button.setFixedHeight(self.audio_input_select.sizeHint().height())
+        self.audio_input_refresh_button.setFont(self.audio_input_refresh_button_font)
+        self.audio_input_refresh_button.setStyleSheet("QPushButton { padding: 0px; padding-bottom: 2px}")
+        self.audio_input_refresh_button.released.connect(self.refresh_audio_inputs)
 
         self.screen_region_check = QCheckBox("Use screen region: ")
         self.screen_region_check.checkStateChanged.connect(
@@ -351,6 +358,8 @@ class MainWindow(QMainWindow):
         self.continuous_recording.checkStateChanged.connect(
             self.set_check_setting_slot_gen("continuous_recording")
         )
+
+        # ------------- Tool Buttons -------------------------------------------------------
 
         # Screenshot Button
         self.rec_screen_button = QToolButton()
@@ -382,6 +391,12 @@ class MainWindow(QMainWindow):
             self.update_note_button_slot_gen(update_img=True, update_audio=True)
         )
 
+        # ------------- Anki GroupBox -------------------------------------------------------
+
+        self.anki_box = QGroupBox("Anki")
+        self.anki_box.setMinimumWidth(370)
+        self.anki_box.setMaximumHeight(180)
+
         self.anki_font = QFont()
         self.anki_font.setPointSize(18)
         self.anki_last_card = QLabel()
@@ -392,6 +407,15 @@ class MainWindow(QMainWindow):
         self.anki_sentence.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.anki_sentence.setWordWrap(True)
         self.anki_sentence.setFont(self.sentence_font)
+
+        self.anki_note_refresh_button_font = QFont()
+        self.anki_note_refresh_button_font.setPixelSize(20)
+
+        # Refresh button geometry is set in the layout section
+        self.anki_note_refresh_button = QPushButton("⟳", self.anki_box)
+        self.anki_note_refresh_button.setFont(self.anki_note_refresh_button_font)
+        self.anki_note_refresh_button.setStyleSheet("QPushButton { padding: 0px; padding-bottom: 2px}")
+        self.anki_note_refresh_button.released.connect(self.refresh_anki_note)
 
         self.auto_update_check = QCheckBox("Auto Update")
 
@@ -409,6 +433,8 @@ class MainWindow(QMainWindow):
         self.preview_note_check.checkStateChanged.connect(
             self.set_check_setting_slot_gen("preview_note")
         )
+
+        # ------------- Monitoring Bar -------------------------------------------------------
 
         self.monitoring_button = QPushButton("Start Monitoring")
         self.monitoring_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -468,12 +494,14 @@ class MainWindow(QMainWindow):
         #     background-color: #e28204;
         # """)
 
+        # ------------- Bottom Buttons ---------------------------------------------------------
 
         self.show_lines_label = ClickableLabel("∨ Hide Lines")  # noqa: RUF001
         self.show_lines_label.clicked.connect(self.toggle_lines)
         self.settings_button = QPushButton("Settings")
         self.settings_button.released.connect(self.open_config)
 
+        # ------------- Lines List -------------------------------------------------------------
 
         self.listwidget = QListWidget()
         self.list_font = QFont()
@@ -505,6 +533,11 @@ class MainWindow(QMainWindow):
         self.session_combo_layout.addWidget(self.new_session_button)
         self.session_combo_layout.setStretch(0, 1)
 
+        self.session_audio_input_layout = QHBoxLayout()
+        self.session_audio_input_layout.addWidget(self.audio_input_select)
+        self.session_audio_input_layout.addWidget(self.audio_input_refresh_button)
+        self.session_audio_input_layout.setStretchFactor(self.audio_input_select, 1)
+
         self.screen_region_hbox = QHBoxLayout()
         self.screen_region_hbox.setContentsMargins(0, 10, 0, 5)
         self.screen_region_hbox.addWidget(self.screen_region_check)
@@ -521,7 +554,7 @@ class MainWindow(QMainWindow):
             self.session_box_layout.addWidget(self.window_select)
 
         self.session_box_layout.addWidget(self.audio_input_sel_label)
-        self.session_box_layout.addWidget(self.audio_input_select)
+        self.session_box_layout.addLayout(self.session_audio_input_layout)
         self.session_box_layout.addLayout(self.screen_region_hbox)
         self.session_box_layout.addWidget(self.continuous_recording)
         self.session_box.setLayout(self.session_box_layout)
@@ -555,6 +588,8 @@ class MainWindow(QMainWindow):
         self.anki_box_layout.addLayout(self.anki_info_grid)
         self.anki_box_layout.addLayout(self.anki_checks_layout)
         self.anki_box.setLayout(self.anki_box_layout)
+
+        self.anki_note_refresh_button.setGeometry(10, self.anki_box.sizeHint().height(), 21, 21) # This works but a better reference could be used for position
 
         self.top_right_vbox = QHBoxLayout()
         # self.top_right_vbox.setContentsMargins(0, 0, 0, 10)
@@ -658,6 +693,17 @@ class MainWindow(QMainWindow):
             self.update_worker.signals.update_windows.connect(self.update_windows_combo)
 
         anki.start_monitoring_anki()
+
+    def refresh_audio_inputs(self) -> None:
+        with QSignalBlocker(self.audio_input_select) as blocker:
+            curr_text = self.audio_input_select.currentText()
+            self.audio_inputs, _ = audio.get_audio_inputs()
+            self.audio_input_select.clear()
+            self.audio_input_select.addItems([audio_input.name for audio_input in self.audio_inputs])
+            self.audio_input_select.setCurrentText(curr_text)
+
+    def refresh_anki_note(self) -> None:
+        anki.AnkiContext.last_note = None
 
     def add_listeners_status(self):
         for url in settings.general.listen_urls:
@@ -959,8 +1005,6 @@ class MainWindow(QMainWindow):
         self.audio_input = self.audio_inputs[index]
         settings.update_option("audio", "audio_input", self.audio_inputs[index].name)
         if "primary" not in audio.buffers:
-            # audio.buffer = audio.AudioBuffer(channels=audio.audio_input.channels, is_primary=True)
-            # audio.secondary_buffer = audio.AudioBuffer(channels=audio.audio_input.channels, max_time=0.5)
             audio.buffers["primary"] = audio.AudioBuffer(channels=self.audio_input.channels, is_primary=True)
             audio.buffers["secondary"] = audio.AudioBuffer(channels=self.audio_input.channels, max_time=0.5)
             self.player_state.total_intervals = len(audio.buffers["primary"])
