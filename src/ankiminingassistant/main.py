@@ -87,7 +87,7 @@ else:
     PlayerWorker = PlayerWorkerSC
 
 if TYPE_CHECKING:
-    from util.custom_typings import Session, SessionKeysBool
+    from util.custom_typings import AudioInputDevice, Session, SessionKeysBool
 
 
 logger = get_logger()
@@ -269,7 +269,7 @@ class MainWindow(QMainWindow):
         self.windows: list = []
         self.curr_win = None
         self.audio_inputs, preferred_idx = audio.get_audio_inputs()
-        self.audio_input = None
+        self.audio_input: AudioInputDevice | None = None
         self.player_state = audio.PlayerState()
 
         self.av_monitoring = False
@@ -700,6 +700,7 @@ class MainWindow(QMainWindow):
             self.audio_inputs, _ = audio.get_audio_inputs()
             self.audio_input_select.clear()
             self.audio_input_select.addItems([audio_input.name for audio_input in self.audio_inputs])
+            self.audio_input_select.addItem("**No Input Selected**")
             self.audio_input_select.setCurrentText(curr_text)
 
     def refresh_anki_note(self) -> None:
@@ -979,7 +980,7 @@ class MainWindow(QMainWindow):
 
         if self.audio_input_select.currentText() == "**No Input Selected**":
             self.monitoring_button.setEnabled(False)
-            # audio.audio_input = None
+            self.audio_input = None
             return
 
         prev_channels = audio.buffers["primary"].channels if "primary" in audio.buffers else audio.AudioBuffer.get_db_channels()
@@ -992,11 +993,10 @@ class MainWindow(QMainWindow):
                 cancel=True,
             )
             if not alert.exec():
-                try:
-                    old_idx = self.audio_inputs.index(self.audio_input)
-                    self.audio_input_select.setCurrentIndex(old_idx)
-                except ValueError:
+                if self.audio_input is None or self.audio_input.name not in (a.name for a in self.audio_inputs):
                     self.audio_input_select.setCurrentText("**No Input Selected**")
+                else:
+                    self.audio_input_select.setCurrentText(self.audio_input.name)
                 return
             audiodb.clear()
             if "primary" in audio.buffers:

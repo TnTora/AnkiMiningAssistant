@@ -255,6 +255,8 @@ class AudioDB:
                     WHERE type = 'interval'
                 """)
                 conn.execute("DELETE FROM inactive_intervals;")
+        RecordingContext.last_active_date = None
+        RecordingContext.total_offset = timedelta(seconds=0)
 
     @classmethod
     def insert_audio_gen(cls, audio_buffer: "Iterable[audio.AudioInterval]", channels: int):
