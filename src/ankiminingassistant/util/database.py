@@ -405,7 +405,7 @@ class SessionDB:
         self.create_table()
         self.load_sessions()
         if "Manual" not in self.sessions_dict:
-            self.sessions_dict["Manual"] = self.manual_default
+            self.new_session("Manual", self.manual_default)
         try:
             self.current_session = self.sessions_dict[GeneralSettings.last_session]
         except KeyError:
@@ -498,9 +498,9 @@ class SessionDB:
     def update_session(self, session_name: str , key: "SessionKeys", value: Any) -> None:
         session = self.sessions_dict[session_name]
 
-        if key not in session:
-            logger.error("key '%s' is not a valid SessionKey")
-            return
+        # if key not in session:
+        #     logger.error("key '%s' is not a valid SessionKey")
+        #     return
 
         if session[key] == value:
             return
