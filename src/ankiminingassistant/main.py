@@ -740,17 +740,24 @@ class MainWindow(QMainWindow):
 
     def open_screen_region(self) -> None:
 
+        @Slot()
         def handle_cancel():
             if sessionsdb.current_session["screen_region"] == (0, 0, 0, 0):
                 self.screen_region_check.setChecked(False)
 
+        @Slot()
+        def handle_finish():
+            self.screen_region_window = None
+
         if is_wayland and settings.image.pixel_ratio is None:
+            #TODO: delete calibration window on finish
             self.calibration_window = CalibrationDialog()
             self.calibration_window.show()
         else:
             x1, y1, x2, y2 = sessionsdb.current_session["screen_region"]
             self.screen_region_window = RegionSelect(x1, y1, x2-x1, y2-y1)
             self.screen_region_window.cancelled.connect(handle_cancel)
+            self.screen_region_window.finished.connect(handle_finish)
             self.screen_region_window.show()
 
     @Slot(str, int)
