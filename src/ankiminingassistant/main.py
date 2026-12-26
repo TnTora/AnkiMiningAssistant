@@ -1046,7 +1046,7 @@ class MainWindow(QMainWindow):
             self.set_window(self.window_select.currentIndex())
 
     def toggleMonitoring(self) -> None:
-        if not self.av_monitoring:
+        if not self.av_monitoring and self.audio_input:
             self.monitoring_button.setText("Stop Monitoring")
             self.av_monitoring = True
 
@@ -1058,6 +1058,8 @@ class MainWindow(QMainWindow):
             self.screen_region_check.setDisabled(True)
             self.screen_region_button.setDisabled(True)
             self.continuous_recording.setDisabled(True)
+            self.app_select.setDisabled(True)
+            self.window_select.setDisabled(True)
             self.monitoring_status_player_stacked.setCurrentWidget(self.monitoring_status_widgets)
             startMonitoring(audio_input=self.audio_input)
         else:
@@ -1069,6 +1071,8 @@ class MainWindow(QMainWindow):
             self.screen_region_check.setDisabled(False)
             self.screen_region_button.setDisabled(False)
             self.continuous_recording.setDisabled(False)
+            self.app_select.setDisabled(False)
+            self.window_select.setDisabled(False)
             self.monitoring_status_player_stacked.setCurrentWidget(self.player_widget)
 
     @Slot(str)
