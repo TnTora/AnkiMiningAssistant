@@ -721,15 +721,13 @@ class MainWindow(QMainWindow):
             self.listeners_status[url] = tmp_status
             self.status_bar.addPermanentWidget(tmp_status)
 
+    @Slot()
     def update_listeners(self):
-        if util_sockets.ws_server is not None:
-            util_sockets.ws_server.stop_server()
-            util_sockets.ws_server.join()
-        util_sockets.ws_server = util_sockets.WebsocketManagerThread(ws_port=settings.general.ws_port, listen_urls=settings.general.listen_urls)
-
+        # if util_sockets.ws_server is not None:
+        #     util_sockets.ws_server.stop_server()
+        #     util_sockets.ws_server.join()
         self.add_listeners_status()
 
-        util_sockets.ws_server.start()
 
     def open_config(self) -> None:
         if self.settings_window is not None:
