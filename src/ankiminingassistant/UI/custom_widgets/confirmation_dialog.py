@@ -274,21 +274,16 @@ class NotePreviewDialog(QDialog):
             self.audio_top_label = QLabel("Audio Preview")
             self.audio_top_label.setFont(self.header_font)
 
+            #TODO: Create a separate ScrollableAudioBarPlayer custom widget
             self.audio_bar = AudioBar(h=80, audio_data=self.audio_data, start_interval=self.audio_range[0], end_interval=self.audio_range[1])
             self.audio_bar.setPlayable(False)
-            # self.audio_bar.setPlayerCursor(40)
+
             self.audio_bar.player_cursor_updated.connect(
                 self.update_bar_cursor
             )
-            # self.audio_bar.zoom_changed.connect(
-            #     self.update_bar_zoom
-            # )
 
             self.zoom_slider = QSlider()
             self.zoom_slider.setOrientation(Qt.Orientation.Horizontal)
-            # self.zoom_slider.setMinimum(1)
-            # self.zoom_slider.setMaximum(32)
-            # self.zoom_slider.setValue(self.audio_bar.zoom)
             self.zoom_slider.setMinimum(0)
             self.zoom_slider.setMaximum(31)
             self.zoom_slider.setValue(self.audio_bar.zoom_max - self.audio_bar.zoom)
@@ -304,7 +299,7 @@ class NotePreviewDialog(QDialog):
             self.scroll_audio.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
             self.scroll_audio.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             # self.scroll_audio.setMaximumWidth(500)
-            self.scroll_audio.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
+            self.scroll_audio.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum)
             self.scroll_audio.setWidget(self.audio_bar)
             self.scroll_audio.setStyleSheet("""
                 QScrollArea{
@@ -440,7 +435,7 @@ class NotePreviewDialog(QDialog):
         self.audio_bar.setRange(*self.audio_range)  # ty:ignore[not-iterable]
         self.scroll_audio.ensureVisible(int(self.audio_bar.left_handle_x)+200, 0)
 
-    def getValues(self):
+    def getValues(self) -> tuple[int | None, tuple[int, int] | None, str | None]:
         tmp_img_idx = None
         tmp_interval = None
         tmp_sentence = None

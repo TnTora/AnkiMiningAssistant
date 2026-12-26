@@ -18,6 +18,7 @@ from PySide6.QtCore import QObject, Signal
 from util import audio, screenshot
 from util.database import AnkiSettings, sessionsdb, settings
 from util.logging_setup import get_logger
+from util.platform_util import Window
 
 from . import sockets as util_sockets
 
@@ -196,16 +197,13 @@ def get_note_info(note: int) -> dict[str, Any]:
     return infos
 
 
-def estimate_last_interval(buffer_copy: "Sequence[audio.AudioInterval]") -> tuple[int, int] | None:
+def estimate_last_interval(buffer_copy: "Sequence[audio.AudioInterval]") -> tuple[int, int]:
     """
     Estimate timings for last voiced interval.
 
     Traverses buffer in reverse until last voiced interval is found,
     then keeps going until a pause in the voice is found or the 10s limit is reached.
     """
-    if len(buffer_copy) == 0:
-        return None
-
     interval_start = max(0, len(buffer_copy)-int(5/settings.audio.interval_duration))
     interval_end = len(buffer_copy) - 1
     pause_threshold = 2/settings.audio.interval_duration
@@ -227,17 +225,10 @@ def estimate_last_interval(buffer_copy: "Sequence[audio.AudioInterval]") -> tupl
         else:
             pause = 0
 
-    anki_signals.note_update_confirm.emit([], buffer_copy, (interval_start, interval_end), "")
-    res = anki_signals.wait_result()
-
-    if res is None:
-        return None
-
-    _, audio_interval, _ = res
-    return audio_interval
+    return interval_start, interval_end
 
 
-def manual_update_note(*, update_img: bool = True, update_audio: bool = True) -> None:
+def manual_update_note(window: Window | None, screen_region: tuple[int, ...] | None, *, update_img: bool = True, update_audio: bool = True) -> None:
     if AnkiContext.last_note is None:
         anki_signals.note_update_info.emit("No note selected")
         return
@@ -252,19 +243,39 @@ def manual_update_note(*, update_img: bool = True, update_audio: bool = True) ->
     img_path = Path(AnkiSettings.media_dir) / f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"
     audio_path = Path(AnkiSettings.media_dir) / f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3"
 
-    if update_img:
-        screenshot._take_screenshot(curr_time, save_path=img_path)  # noqa: SLF001
+    if update_img and not update_audio:
+        screenshot._take_screenshot(window=window, screen_region=screen_region, curr_time=curr_time, save_path=img_path)  # noqa: SLF001
         update_fields[AnkiSettings.picture[AnkiContext.last_note.noteType]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
+    else:
+        images: list[screenshot.ImageStored] = []
+        if update_img:
+            screenshot._take_screenshot(window=window, screen_region=screen_region, curr_time=curr_time)  # noqa: SLF001
+            images = list(screenshot.images_tmp.deque)
 
-    if update_audio:
-        buffer_copy = audio.buffers["primary"].copy_slice()
-        audio_interval = estimate_last_interval(buffer_copy)
+        if update_audio:
+            buffer_copy = audio.buffers["primary"].copy_slice()
+            interval_start, interval_end = estimate_last_interval(buffer_copy)
+
+        anki_signals.note_update_confirm.emit(images, buffer_copy, (interval_start, interval_end), "")
+        res = anki_signals.wait_result()
+
+        if res is None:
+            return
+
+        img_idx, audio_interval, _ = res
 
         if audio_interval:
             with sf.SoundFile(file=audio_path, mode="w", channels=audio.buffers["primary"].channels, samplerate=settings.audio.samplerate) as f:
                 for interval in islice(buffer_copy, audio_interval[0], audio_interval[1]):
                     f.write(interval.data)
             update_fields[AnkiSettings.sentence_audio[AnkiContext.last_note.noteType]] = f"[sound:{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3]"
+
+        if img_idx:
+            selected_img = images[img_idx]
+            with open(img_path, "wb") as f:
+                f.write(selected_img.img_bytesIO.getbuffer())
+            update_fields[AnkiSettings.picture[AnkiContext.last_note.noteType]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
+
 
     if update_fields:
         AnkiContext.last_note.update(update_fields)
@@ -512,9 +523,10 @@ def start_auto_note_update(update_img, update_audio, confirmation):
     return update_thread
 
 
-def start_manual_note_update(update_img, update_audio):
+def start_manual_note_update(window, screen_region, *, update_img, update_audio):
     update_thread = threading.Thread(
         target=manual_update_note,
+        args=(window, screen_region),
         kwargs={"update_img": update_img, "update_audio": update_audio},
         daemon=True
     )

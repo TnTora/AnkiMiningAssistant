@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 logger = get_logger()
 
-win: "Window | None" = None
+# win: "Window | None" = None
 
 class ScreenshotSignals(QObject):
     """
@@ -92,11 +92,18 @@ images_tmp = ImageTempStorage()
 screenshot_manager: "ScreenshotManager | None" = None
 
 
-def _take_screenshot(curr_time: datetime | None = None, wait_sec: float | None = None, save_path: "PathLike | str | None" = None) -> None:
+def _take_screenshot(
+    window: "Window | None" = None,
+    screen_region: tuple[int, ...] | None = None,
+    curr_time: datetime | None = None,
+    wait_sec: float | None = None,
+    save_path: "PathLike | str | None" = None
+) -> None:
+
     if wait_sec is not None:
         sleep(wait_sec)
 
-    screen_region = sessionsdb.current_session["screen_region"] if sessionsdb.current_session["use_screen_region"] else None
+    # screen_region = sessionsdb.current_session["screen_region"] if sessionsdb.current_session["use_screen_region"] else None
 
     if screen_region and ImageSettings.pixel_ratio:
         offsets = (
@@ -108,7 +115,7 @@ def _take_screenshot(curr_time: datetime | None = None, wait_sec: float | None =
         screen_region = tuple(int(ImageSettings.pixel_ratio*(a+b)) for a, b in zip(screen_region, offsets, strict=True))
 
     try:
-        tmp_img = capture_screenshot(save_path, win, screen_region=screen_region, img_format=ImageSettings.format)
+        tmp_img = capture_screenshot(save_path, window, screen_region=screen_region, img_format=ImageSettings.format)
     except Exception as e:
         logger.exception("Screenshot failed")
         signals.screenshot_state.emit(0)
@@ -119,18 +126,20 @@ def _take_screenshot(curr_time: datetime | None = None, wait_sec: float | None =
         signals.screenshot_state.emit(2)
 
 
-def take_screenshot() -> threading.Thread:
-    screenshot_thread = threading.Thread(target=_take_screenshot, daemon=True)
+def take_screenshot(window: "Window | None" = None, screen_region: tuple[int, ...] | None = None) -> threading.Thread:
+    screenshot_thread = threading.Thread(target=_take_screenshot, args=(window, screen_region), daemon=True)
     screenshot_thread.start()
     return screenshot_thread
 
 
 class ScreenshotManager(threading.Thread):
 
-    def __init__(self, interval=1) -> None:
+    def __init__(self, interval: float = 1, window: "Window | None" = None, screen_region: tuple[int, ...] | None = None) -> None:
         super().__init__()
         self.stop_rec = threading.Event()
         self.interval = interval
+        self.window = window
+        self.screen_region = screen_region
 
     def stop_recording(self) -> None:
         self.stop_rec.set()
@@ -141,5 +150,5 @@ class ScreenshotManager(threading.Thread):
             if self.stop_rec.is_set():
                 break
             if RecordingContext.state == RecordingState.RECORDING:
-                take_screenshot()
+                take_screenshot(self.window, self.screen_region)
             sleep(self.interval)

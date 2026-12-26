@@ -66,8 +66,8 @@ from util.database import (
 )
 from util.logging_setup import get_logger
 from util.platform_util import (
+    Window,
     config_path,
-    # Window,
     getAllApps,
     getAppWindows,
     is_wayland,
@@ -93,7 +93,8 @@ if TYPE_CHECKING:
 logger = get_logger()
 
 
-def _startMonitoring(audio_input) -> None:
+def _startMonitoring(audio_input: "AudioInputDevice", window: Window | None) -> None:
+    screen_region=sessionsdb.current_session["screen_region"] if sessionsdb.current_session["use_screen_region"] else None
 
     database.db_update_manager = database.DBUpdateManager(
         database.database_path,
@@ -105,10 +106,20 @@ def _startMonitoring(audio_input) -> None:
     audio.record_audio_buffer = audio.recordAudioBuffer(audio_input)
     audio.record_audio_buffer.start()
 
-    screenshot.screenshot_manager = screenshot.ScreenshotManager(interval=settings.image.capture_interval)
-    screenshot.screenshot_manager.start()
+    if window or screen_region:
+        screenshot.screenshot_manager = screenshot.ScreenshotManager(
+            interval=settings.image.capture_interval,
+            window=window,
+            screen_region=screen_region
+        )
+        screenshot.screenshot_manager.start()
 
-    util_sockets.ws_server = util_sockets.WebsocketManagerThread(ws_port=settings.general.ws_port, listen_urls=settings.general.listen_urls)
+    util_sockets.ws_server = util_sockets.WebsocketManagerThread(
+        ws_port=settings.general.ws_port,
+        listen_urls=settings.general.listen_urls,
+        window=window,
+        screen_region=screen_region
+    )
     util_sockets.ws_server.start()
 
 
@@ -490,9 +501,6 @@ class MainWindow(QMainWindow):
         self.monitoring_status_player_stacked.addWidget(self.monitoring_status_widgets)
         self.monitoring_status_player_stacked.setCurrentWidget(self.player_widget)
 
-        # self.monitoring_status_player_stacked.setStyleSheet("""
-        #     background-color: #e28204;
-        # """)
 
         # ------------- Bottom Buttons ---------------------------------------------------------
 
@@ -799,7 +807,8 @@ class MainWindow(QMainWindow):
         @Slot()
         def update_note_button() -> None:
             if settings.general.last_session == "Manual":
-                anki.start_manual_note_update(update_img=update_img, update_audio=update_audio)
+                screen_region=sessionsdb.current_session["screen_region"] if sessionsdb.current_session["use_screen_region"] else None
+                anki.start_manual_note_update(self.curr_win, screen_region, update_img=update_img, update_audio=update_audio)
                 return
             anki.start_auto_note_update(update_img=update_img, update_audio=update_audio, confirmation=sessionsdb.current_session["preview_note"])
         return update_note_button
@@ -964,12 +973,12 @@ class MainWindow(QMainWindow):
 
     def set_window(self, index: int | None) -> None:
         if index is None or index < 0 or index > len(self.windows)-1:
-            screenshot.win = None
+            # screenshot.win = None
             self.curr_win = None
             logger.info("No Window Selected")
             return
 
-        screenshot.win = self.windows[index]
+        # screenshot.win = self.windows[index]
         # sessionsdb.current_session["WindowTitle"] = self.windows[index].title
         sessionsdb.update_session(
             settings.general.last_session,
@@ -1061,7 +1070,7 @@ class MainWindow(QMainWindow):
             self.app_select.setDisabled(True)
             self.window_select.setDisabled(True)
             self.monitoring_status_player_stacked.setCurrentWidget(self.monitoring_status_widgets)
-            startMonitoring(audio_input=self.audio_input)
+            startMonitoring(audio_input=self.audio_input, window=self.curr_win)
         else:
             stopMonitoring()
             self.monitoring_button.setText("Start Monitoring")
