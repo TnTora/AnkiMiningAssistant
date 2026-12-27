@@ -204,9 +204,8 @@ def estimate_last_interval(buffer_copy: "Sequence[audio.AudioInterval]") -> tupl
     Traverses buffer in reverse until last voiced interval is found,
     then keeps going until a pause in the voice is found or the 10s limit is reached.
     """
-    interval_start = max(0, len(buffer_copy)-int(5/settings.audio.interval_duration))
     interval_end = len(buffer_copy) - 1
-    pause_threshold = 2/settings.audio.interval_duration
+    pause_threshold = 1/settings.audio.interval_duration
     margin = 0.2
 
     for i in range(len(buffer_copy)-1, -1, -1):
@@ -216,7 +215,8 @@ def estimate_last_interval(buffer_copy: "Sequence[audio.AudioInterval]") -> tupl
         break
 
     pause = 0
-    for i in range(interval_end-1, max(0, interval_end - int(10/settings.audio.interval_duration)), -1):
+    interval_start = max(0, interval_end - int(10/settings.audio.interval_duration))
+    for i in range(interval_end-1, interval_start, -1):
         if buffer_copy[i].vad <= settings.audio.vad_threshold:
             pause += 1
             if pause > pause_threshold:
