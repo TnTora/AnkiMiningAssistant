@@ -76,6 +76,7 @@ from util.platform_util import (
 
 if platform == "darwin":
     from util.AggregateDevice import createAggregateDevice, destroyAggregateDevice
+    from util.platform_util import check_and_ask_recording_permission
 
 
 
@@ -691,6 +692,12 @@ class MainWindow(QMainWindow):
         self.player_state.signals.playing_state_changed.connect(
             self.update_play_button
         )
+
+        if platform == "darwin" and not check_and_ask_recording_permission():
+            self.openAlertDialog(
+                "Screen & System Audio Recording Permission is needed for the screenshot functionality.\n\n"
+                "Grant it from System Settings Privacy & Secutity tab."
+            )
 
         if not is_wayland:
             # Start thread to monitor apps/windows

@@ -42,6 +42,16 @@ logger = get_logger()
 runLoop = NSRunLoop.currentRunLoop()
 
 
+def check_and_ask_recording_permission() -> bool:
+    if Quartz.CGPreflightScreenCaptureAccess():
+        logger.info("Screen Recording Permission granted")
+        return True
+
+    logger.info("Requesting Screen Recording Permission")
+    Quartz.CGRequestScreenCaptureAccess()
+    return False
+
+
 class Window:
 
     def __init__(self, win, parent_app, title=None, *, found_public=False, found_private=False):
