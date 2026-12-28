@@ -427,6 +427,7 @@ class MainWindow(QMainWindow):
         self.anki_note_refresh_button = QPushButton("⟳", self.anki_box)
         self.anki_note_refresh_button.setFont(self.anki_note_refresh_button_font)
         self.anki_note_refresh_button.setStyleSheet("QPushButton { padding: 0px; padding-bottom: 2px}")
+        self.anki_note_refresh_button.setFixedSize(21,21)
         self.anki_note_refresh_button.released.connect(self.refresh_anki_note)
 
         self.auto_update_check = QCheckBox("Auto Update")
@@ -585,7 +586,8 @@ class MainWindow(QMainWindow):
         self.anki_info_grid.addWidget(QLabel("Expression:"), 0, 0, alignment=Qt.AlignmentFlag.AlignVCenter)
         self.anki_info_grid.addWidget(QLabel("Sentence:"), 1, 0, alignment=Qt.AlignmentFlag.AlignTop)
         self.anki_info_grid.addWidget(self.anki_last_card, 0, 1)
-        self.anki_info_grid.addWidget(self.anki_sentence, 1, 1)
+        self.anki_info_grid.addWidget(self.anki_sentence, 1, 1, 2, 1)
+        self.anki_info_grid.addWidget(self.anki_note_refresh_button, 2, 0, alignment=Qt.AlignmentFlag.AlignLeft)
 
         self.anki_checks_layout = QHBoxLayout()
         self.anki_checks_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
@@ -597,8 +599,6 @@ class MainWindow(QMainWindow):
         self.anki_box_layout.addLayout(self.anki_info_grid)
         self.anki_box_layout.addLayout(self.anki_checks_layout)
         self.anki_box.setLayout(self.anki_box_layout)
-
-        self.anki_note_refresh_button.setGeometry(10, self.anki_box.sizeHint().height(), 21, 21) # This works but a better reference could be used for position
 
         self.top_right_vbox = QHBoxLayout()
         # self.top_right_vbox.setContentsMargins(0, 0, 0, 10)
