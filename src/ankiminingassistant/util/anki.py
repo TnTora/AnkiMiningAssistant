@@ -30,6 +30,26 @@ if TYPE_CHECKING:
 logger = get_logger()
 
 
+class AnkiError(Exception):
+
+    def __init__(self, msg: str = "") -> None:
+        super().__init__()
+        self.msg = msg
+
+    def __repr__(self):
+        return f"AnkiConnect: {self.msg}"
+
+
+class MissingAnkiFields(Exception):
+
+    def __init__(self, missing_fields: "Iterable[str]") -> None:
+        super().__init__()
+        self.missing_fields = missing_fields
+
+    def __repr__(self):
+        return f"MissingAnkiFields: {", ".join(self.missing_fields)}"
+
+
 class AnkiStatus(Enum):
     STOPPED = 0
     STARTED = 1
@@ -46,13 +66,14 @@ def cleanhtml(raw_html: str) -> str:
 
 class AnkiNote:
 
-    def __init__(self, nid: int, info: dict[str, str]) -> None:
+    def __init__(self, nid: int, info: dict[str, str], registered_fields: dict[str, str]) -> None:
         self.nid: int = nid
         self.noteType: str = info["noteType"]
         self.Expression: str = info["Expression"]
-        self.Sentence: str = info["Sentence"]
-        self.Picture: str = info["Picture"]
-        self.SentenceAudio: str = info["SentenceAudio"]
+        self.Sentence: str = info.get("Sentence", "")
+        self.Picture: str = info.get("Picture", "")
+        self.SentenceAudio: str = info.get("Sentence Audio", "")
+        self.registered_fields = registered_fields
 
         self.SentenceClean: str = cleanhtml(self.Sentence)
 
@@ -65,6 +86,30 @@ class AnkiNote:
 
     def __hash__(self) -> int:
         return hash(self.nid)
+
+    def get_necessary_fields(self, *, picture: bool, audio: bool) -> dict[str, str]:
+        requested_fields = []
+        tmp_fields = {
+            "Sentence": self.registered_fields.get("Sentence", "")
+        }
+
+        if picture:
+            requested_fields.append("Picture")
+        if audio:
+            requested_fields.append("Sentence Audio")
+
+        missing = []
+
+        for field in requested_fields:
+            if field not in self.registered_fields:
+                missing.append(field)
+            else:
+                tmp_fields[field] = self.registered_fields[field]
+
+        if missing:
+            raise MissingAnkiFields(missing_fields=missing)
+
+        return tmp_fields
 
     def update(self, fields: dict[str, str], tags: list[str] | None = None) -> None:
         if not fields:
@@ -87,7 +132,7 @@ class AnkiContext:
 
 class AnkiSignals(QObject):
     anki_status = Signal(int)
-    last_note_changed = Signal(str, str)
+    curr_note_changed = Signal(str, str)
     note_update_info = Signal(str)
     note_update_select_line = Signal(list)
     note_update_confirm = Signal(list, object, tuple, str)
@@ -109,16 +154,6 @@ class AnkiSignals(QObject):
 
 
 anki_signals = AnkiSignals()
-
-
-class AnkiError(Exception):
-
-    def __init__(self, msg: str = "") -> None:
-        super().__init__()
-        self.msg = msg
-
-    def __repr__(self):
-        return f"AnkiConnect: {self.msg}"
 
 
 def request(action: str, **params) -> dict[str, Any]:
@@ -186,22 +221,24 @@ def get_selected_note() -> int:
     raise AnkiError("No note found")
 
 
-def get_note_info(note: int) -> dict[str, Any]:
+def get_note_info(note: int) -> tuple[dict[str, Any], dict[str, str]]:
     results = invoke("notesInfo", notes=[note])
     note_type = results[0]["modelName"]
 
-    if note_type not in AnkiSettings.note_types:
+    if note_type not in AnkiSettings.registered_note_types:
         msg = f"noteType '{note_type}' not found in settings"
         raise AnkiError(msg)
 
+    registered_note_type_fields = AnkiSettings.registered_note_types[note_type]
+
     infos = {
         "noteType": note_type,
-        "Expression": results[0]["fields"][AnkiSettings.expression[note_type]]["value"],
-        "Sentence": results[0]["fields"][AnkiSettings.sentence[note_type]]["value"],
-        "Picture": results[0]["fields"][AnkiSettings.picture[note_type]]["value"],
-        "SentenceAudio": results[0]["fields"][AnkiSettings.sentence_audio[note_type]]["value"],
     }
-    return infos
+
+    for field_type, field in registered_note_type_fields.items():
+        infos[field_type] = results[0]["fields"][field]["value"]
+
+    return infos, registered_note_type_fields
 
 
 def estimate_last_interval(buffer_copy: "Sequence[audio.AudioInterval]") -> tuple[int, int]:
@@ -244,6 +281,12 @@ def manual_update_note(window: Window | None, screen_region: tuple[int, ...] | N
         anki_signals.note_update_info.emit("Anki media directory not set.\n\nGo to Settings -> Anki to setup AnkiConnect.")
         return
 
+    try:
+        note_fields = AnkiContext.current_note.get_necessary_fields(picture=update_img, audio=update_audio)
+    except MissingAnkiFields as e:
+        anki_signals.note_update_info.emit(f"Following fields not found: {", ".join(e.missing_fields)}.\n\nMake sure to configure them in Settings -> Anki")
+        return
+
     update_fields = {}
     curr_time = datetime.now()
 
@@ -252,7 +295,7 @@ def manual_update_note(window: Window | None, screen_region: tuple[int, ...] | N
 
     if update_img and not update_audio:
         screenshot._take_screenshot(window=window, screen_region=screen_region, curr_time=curr_time, save_path=img_path)  # noqa: SLF001
-        update_fields[AnkiSettings.picture[AnkiContext.current_note.noteType]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
+        update_fields[note_fields["Picture"]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
     else:
         images: list[screenshot.ImageStored] = []
         if update_img:
@@ -278,13 +321,13 @@ def manual_update_note(window: Window | None, screen_region: tuple[int, ...] | N
             with sf.SoundFile(file=audio_path, mode="w", channels=audio.buffers["primary"].channels, samplerate=settings.audio.samplerate) as f:
                 for interval in islice(buffer_copy, audio_interval[0], audio_interval[1]):
                     f.write(interval.data)
-            update_fields[AnkiSettings.sentence_audio[AnkiContext.current_note.noteType]] = f"[sound:{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3]"
+            update_fields[note_fields["Sentence Audio"]] = f"[sound:{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3]"
 
         if img_idx:
             selected_img = images[img_idx]
             with open(img_path, "wb") as f:
                 f.write(selected_img.img_bytesIO.getbuffer())
-            update_fields[AnkiSettings.picture[AnkiContext.current_note.noteType]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
+            update_fields[note_fields["Picture"]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
 
 
     if update_fields:
@@ -407,6 +450,12 @@ def auto_update_note(*, update_img: bool = True, update_audio: bool = True, conf
         anki_signals.note_update_info.emit("Anki media directory not set.\n\nGo to Settings -> Anki to setup AnkiConnect.")
         return
 
+    try:
+        note_fields = AnkiContext.current_note.get_necessary_fields(picture=update_img, audio=update_audio)
+    except MissingAnkiFields as e:
+        anki_signals.note_update_info.emit(f"Following fields not found: {", ".join(e.missing_fields)}.\n\nMake sure to configure them in Settings -> Anki")
+        return
+
     line_audio = (None,)
     update_fields = {}
 
@@ -435,7 +484,7 @@ def auto_update_note(*, update_img: bool = True, update_audio: bool = True, conf
         if res is None:
             return
         line_audio, selected_img, line_update = res
-        update_fields[AnkiSettings.sentence[AnkiContext.current_note.noteType]] = line_update
+        update_fields[note_fields["Sentence"]] = line_update
     else:
         if update_audio:
             line_audio = audio.buffers["primary"].extract_line_audio(selected_line.line.time, selected_line.next_line_time, save_path=audio_path)
@@ -444,15 +493,15 @@ def auto_update_note(*, update_img: bool = True, update_audio: bool = True, conf
 
         if selected_line.line.text != AnkiContext.current_note.SentenceClean:
             line_update = selected_line.line.text.replace(AnkiContext.current_note.SentenceClean, AnkiContext.current_note.Sentence)
-            update_fields[AnkiSettings.sentence[AnkiContext.current_note.noteType]] = line_update
+            update_fields[note_fields["Sentence"]] = line_update
 
     if selected_img:
         with open(img_path, "wb") as f:
             f.write(selected_img.img_bytesIO.getbuffer())
-        update_fields[AnkiSettings.picture[AnkiContext.current_note.noteType]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
+        update_fields[note_fields["Picture"]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
 
     if line_audio[0]:
-        update_fields[AnkiSettings.sentence_audio[AnkiContext.current_note.noteType]] = f"[sound:{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3]"
+        update_fields[note_fields["Sentence Audio"]] = f"[sound:{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3]"
 
     AnkiContext.current_note.update(update_fields)
     # update_note(AnkiContext.current_note.nid, update_fields)
@@ -470,10 +519,10 @@ def monitor_last_note(widget_info_update=None):
             if curr_note_tmp == AnkiContext.current_note:
                 continue
 
-            last_note_info = get_note_info(curr_note_tmp)
+            curr_note_info, registered_fields = get_note_info(curr_note_tmp)
 
-            AnkiContext.current_note = AnkiNote(nid=curr_note_tmp, info=last_note_info)
-            anki_signals.last_note_changed.emit(last_note_info["Expression"], AnkiContext.current_note.SentenceClean)
+            AnkiContext.current_note = AnkiNote(nid=curr_note_tmp, info=curr_note_info, registered_fields=registered_fields)
+            anki_signals.curr_note_changed.emit(curr_note_info["Expression"], AnkiContext.current_note.SentenceClean)
 
             if sessionsdb.current_session["monitor_last_note"] and curr_note_tmp not in AnkiContext.previous_notes:
                 AnkiContext.previous_notes.add(curr_note_tmp)
@@ -485,7 +534,7 @@ def monitor_last_note(widget_info_update=None):
                 logger.info("No note found")
                 AnkiContext.current_note = None
                 err_detail = "" if e.msg == "No note found" else e.msg
-                anki_signals.last_note_changed.emit("No note found", err_detail)
+                anki_signals.curr_note_changed.emit("No note found", err_detail)
         except Exception as e:
             # logger.warning("monitor_last_note: %s", e)
             logger.exception("monitor_last_note: ")

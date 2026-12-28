@@ -1,5 +1,8 @@
+from pprint import pformat
+
 from PySide6.QtCore import (
     Qt,
+    Signal,
     Slot,
 )
 from PySide6.QtGui import QPalette
@@ -16,13 +19,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .anki_settings import AnkiPage
+from .anki_settings import AnkiPage, MissingNoteTypeFields
 from .audio_settings import AudioPage
 from .general_settings import GeneralPage
 from .image_settings import ImagePage
 
 
 class SettingsWindow(QWidget):
+
+    setting_alert = Signal(str)
 
     def __init__(self):  # noqa: PLR0915
         super().__init__()
@@ -116,7 +121,7 @@ class SettingsWindow(QWidget):
         # Bottom buttons
 
         self.apply_button = QPushButton("Apply")
-        self.apply_button.clicked.connect(self.update_settings)
+        self.apply_button.clicked.connect(self.apply_func)
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.clicked.connect(self.cancel_func)
         self.ok_button = QPushButton("OK")
@@ -174,13 +179,24 @@ class SettingsWindow(QWidget):
         return update_page
 
     def update_settings(self):
-        self.anki_page.update_settings()
         self.general_page.update_settings()
         self.audio_page.update_settings()
         self.image_page.update_settings()
+        self.anki_page.update_settings()
+
+    def apply_func(self):
+        try:
+            self.update_settings()
+        except MissingNoteTypeFields as e:
+            self.setting_alert.emit(f"Missing the following fields in anki note types configuration:\n\n{pformat(e.missing_fields, sort_dicts=False)}")
+            return
 
     def ok_func(self):
-        self.update_settings()
+        try:
+            self.update_settings()
+        except MissingNoteTypeFields as e:
+            self.setting_alert.emit(f"Missing the following fields in anki note types configuration:\n\n{pformat(e.missing_fields, sort_dicts=False)}")
+            return
         self.close()
 
     def cancel_func(self):

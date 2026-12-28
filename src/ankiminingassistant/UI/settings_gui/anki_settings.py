@@ -39,6 +39,16 @@ from .custom_widgets import SettingItem, SettingsPage
 logger = get_logger()
 
 
+class MissingNoteTypeFields(Exception):
+
+    def __init__(self, missing_fields: dict[str, list[str]]):
+        super().__init__()
+        self.missing_fields = missing_fields
+
+    def __repr__(self) -> str:
+        return f"MissingNoteTypeFields: {self.missing_fields}."
+
+
 class NoteTypesForm(QWidget):
 
     note_removed = Signal(str)
@@ -57,7 +67,7 @@ class NoteTypesForm(QWidget):
         self.notes_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         self.notes_form.setFormAlignment(Qt.AlignmentFlag.AlignRight)
 
-        for note in settings.anki.note_types:
+        for note in settings.anki.registered_note_types:
             tmp_label = QLabel(f"{note} ")
             tmp_tool_button = QToolButton()
 
@@ -126,6 +136,7 @@ class NoteTypeFields(QWidget):
 
     note_fields_updated = Signal(object)
     card_fields = ["Expression", "Sentence", "Sentence Audio", "Picture"]
+    NOT_AVAILABLE = "N/A"
 
     def __init__(self, note_type: str) -> None:
         super().__init__()
@@ -152,9 +163,12 @@ class NoteTypeFields(QWidget):
             if settings.anki.note_types_fields and settings.anki.note_types_fields[note_type]:
                 tmp_combo.addItems(settings.anki.note_types_fields[note_type])
 
+            if field != "Expression":
+                tmp_combo.addItem(NoteTypeFields.NOT_AVAILABLE)
+
             tmp_combo.setCurrentIndex(-1)
-            if note_type in settings.anki.note_types:
-                text = getattr(settings.anki, field.lower().replace(" ", "_"))[note_type]
+            if note_type in settings.anki.registered_note_types:
+                text = settings.anki.registered_note_types[note_type].get(field, NoteTypeFields.NOT_AVAILABLE)
                 tmp_combo.setCurrentText(text)
 
             self.form_layout.addRow(field, tmp_combo)
@@ -176,10 +190,12 @@ class NoteTypeFields(QWidget):
 
     @Slot(object)
     def update_fields(self, fields: list[str]) -> None:
-        for combo in self.fields_combos.values():
+        for field, combo in self.fields_combos.items():
             old_text = combo.currentText()
             combo.clear()
             combo.addItems(fields)
+            if field != "Expression":
+                combo.addItem(NoteTypeFields.NOT_AVAILABLE)
             combo.setCurrentText(old_text)
 
 
@@ -288,7 +304,7 @@ class AnkiPage(SettingsPage):
 
         self.note_types_form = NoteTypesForm()
 
-        AnkiPage.settings_widgets["note_types"] =  self.note_types_form.new_note_combo
+        # AnkiPage.settings_widgets["registered_note_types"] =  self.note_types_form.new_note_combo
         self.layout_rows.append((self.note_types_item, self.note_types_form))
 
         self.note_types_fields_widgets: dict[str, NoteTypeFields] = {}
@@ -376,31 +392,53 @@ class AnkiPage(SettingsPage):
         self.media_line_edit.setText(path)
         self.media_select.setDirectory(path)
 
-    def update_note_types_fields(self) -> list:
-        tmp_fields = {field.lower().replace(" ", "_"): {} for field in NoteTypeFields.card_fields}
-        tmp_note_types = list(self.note_types_form.registered_note_types_widgets_dict.keys())
-        settings.update_option("anki", "note_types", tmp_note_types)
+    def reset_style(self, widget: QComboBox):
+        def reset_function():
+            widget.setStyleSheet("")
+            widget.currentIndexChanged.disconnect(reset_function)
+        return reset_function
 
-        missing_fields = []
+    def update_note_types_fields(self) -> None:
+        tmp_note_types = {note_type: {} for note_type in self.note_types_form.registered_note_types_widgets_dict}
+        missing_fields_widgets = []
+        missing_fields = {}
 
-        for note, widget in self.note_types_fields_widgets.items():
+        for note_type, widget in self.note_types_fields_widgets.items():
             for field, wdg in widget.fields_combos.items():
                 tmp_text = wdg.currentText()
+
                 if not tmp_text:
-                    missing_fields.append(field)
+                    missing_fields_widgets.append(wdg)
+                    if note_type not in missing_fields:
+                        missing_fields[note_type] = []
+                    missing_fields[note_type].append(field)
                     continue
-                tmp_fields[field.lower().replace(" ", "_")][note] = tmp_text
 
-        if missing_fields:
-            return missing_fields
+                wdg.setStyleSheet("")
 
-        for field, value in tmp_fields.items():
-            settings.update_option("anki", field, value)
+                if tmp_text != NoteTypeFields.NOT_AVAILABLE:
+                    tmp_note_types[note_type][field] = tmp_text
 
-        return missing_fields
+        if missing_fields_widgets:
+            for wdg in missing_fields_widgets:
+                wdg.setStyleSheet("""
+                    QComboBox {
+                        background-color: #cc1111;
+                        selection-background-color: #5e81ac;
+                    }
+
+                    QComboBox:on {
+                        background-color: #454545;
+                    }
+                """)
+                wdg.currentIndexChanged.connect(self.reset_style(wdg))
+            logger.error("AnkiSettings update missing note types fields")
+            raise MissingNoteTypeFields(missing_fields=missing_fields)
+
+        settings.update_option("anki", "registered_note_types", tmp_note_types)
 
 
-    def update_settings(self) -> list:
+    def update_settings(self) -> None:
         for option, wdg in AnkiPage.settings_widgets.items():
             if isinstance(wdg, (QSpinBox, QDoubleSpinBox)):
                 value = wdg.value()
@@ -416,5 +454,4 @@ class AnkiPage(SettingsPage):
                     continue
             settings.update_option("anki", option, value)
 
-        missing_fields = self.update_note_types_fields()
-        return missing_fields
+        self.update_note_types_fields()

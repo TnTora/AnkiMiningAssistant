@@ -702,7 +702,7 @@ class MainWindow(QMainWindow):
         util_sockets.socket_signals.line_received.connect(self.add_line_listwidget)
         util_sockets.socket_signals.line_deleted.connect(self.remove_line_listwidget)
 
-        anki.anki_signals.last_note_changed.connect(self.update_anki_note_info)
+        anki.anki_signals.curr_note_changed.connect(self.update_anki_note_info)
         anki.anki_signals.note_update_info.connect(self.openAlertDialog)
         anki.anki_signals.note_update_select_line.connect(self.openLineSelectionDialog)
         anki.anki_signals.note_update_confirm.connect(self.openConfirmDialog)
@@ -768,6 +768,7 @@ class MainWindow(QMainWindow):
         if self.settings_window is not None:
             self.settings_window = None
         self.settings_window = SettingsWindow()
+        self.settings_window.setting_alert.connect(self.openAlertDialog)
         self.settings_window.general_page.listeners_updated.connect(
             self.update_listeners
         )

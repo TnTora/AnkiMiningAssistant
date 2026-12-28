@@ -46,11 +46,7 @@ class AnkiSettings:
     auto_update_last_note: bool = True
     open_note_in_gui: bool = True
     deck: str = "*"
-    note_types = []
-    expression = {}
-    sentence = {}
-    picture = {}
-    sentence_audio = {}
+    registered_note_types = {}
     note_types_fields = {}
 
 
@@ -72,7 +68,7 @@ class ImageSettings:
     format: str = "WEBP"
     webp_quality: int = 80
     max_resolution: str = "1080p"
-    capture_interval: float = 1
+    capture_interval: float = 1.0
     pixel_ratio: float | None = None
     offsets = {
         "x": 0,
@@ -141,6 +137,7 @@ class Settings:
             setattr(section_class, option, timedelta(seconds=new_value))
         elif (old_value is not None) and (type(old_value) is not type(new_value)):
             # Consider raising an error
+            logger.debug("new_value: %s does not matches type: %s", new_value, type(old_value))
             return
         else:
             setattr(section_class, option, new_value)
