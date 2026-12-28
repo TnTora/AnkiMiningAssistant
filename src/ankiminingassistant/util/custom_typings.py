@@ -25,6 +25,7 @@ class Session(TypedDict):
     open_in_browser: bool
     preview_note: bool
     use_screen_region: bool
+    monitor_last_note: bool
     screen_region: tuple[int, ...]
 
 SessionKeys = Literal[
@@ -34,6 +35,7 @@ SessionKeys = Literal[
     "auto_update",
     "open_in_browser",
     "preview_note",
+    "monitor_last_note",
     "use_screen_region",
     "screen_region",
 ]
@@ -43,5 +45,6 @@ SessionKeysBool = Literal[
     "auto_update",
     "open_in_browser",
     "preview_note",
+    "monitor_last_note",
     "use_screen_region",
 ]

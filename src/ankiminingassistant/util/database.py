@@ -394,6 +394,7 @@ class SessionDB:
         "auto_update": False,
         "open_in_browser": True,
         "preview_note": False,
+        "monitor_last_note": True,
         "use_screen_region": False,
         "screen_region": (0, 0, 0, 0),
     }
@@ -423,6 +424,7 @@ class SessionDB:
                             auto_update     BOOLEAN,
                             open_in_browser BOOLEAN,
                             preview_note    BOOLEAN,
+                            monitor_last_note    BOOLEAN,
                             use_screen_region BOOLEAN,
                             screen_region
                 );""")
@@ -435,15 +437,16 @@ class SessionDB:
                     # session["screen_region"] = json.dumps(session["screen_region"])
                     screen_region = json.dumps(session["screen_region"])
                     conn.execute("""
-                        INSERT INTO sessions (name, AppName, WindowTitle, continuous_recording, auto_update, open_in_browser, preview_note, use_screen_region, screen_region)
-                        VALUES (:name, :AppName, :WindowTitle, :continuous_recording, :auto_update, :open_in_browser, :preview_note, :use_screen_region, :screen_region);
+                        INSERT INTO sessions (name, AppName, WindowTitle, continuous_recording, auto_update, open_in_browser, preview_note, monitor_last_note, use_screen_region, screen_region)
+                        VALUES (:name, :AppName, :WindowTitle, :continuous_recording, :auto_update, :open_in_browser, :preview_note, :monitor_last_note, :use_screen_region, :screen_region);
                     """, {"name": name} | session | {"screen_region": screen_region})
 
     def load_sessions(self) -> None:
+
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
-                for name, a_name, w_title, c_rec, a_up, open_gui, preview_note, use_screen_region, screen_region in conn.execute("""
-                    SELECT name, AppName, WindowTitle, continuous_recording, auto_update, open_in_browser, preview_note, use_screen_region, screen_region FROM sessions
+                for name, a_name, w_title, c_rec, a_up, open_gui, preview_note, monitor_last_note, use_screen_region, screen_region in conn.execute("""
+                    SELECT name, AppName, WindowTitle, continuous_recording, auto_update, open_in_browser, preview_note, monitor_last_note, use_screen_region, screen_region FROM sessions
                 """):
                     self.sessions_dict[name] = {
                         "AppName": a_name,
@@ -452,6 +455,7 @@ class SessionDB:
                         "auto_update": a_up,
                         "open_in_browser": open_gui,
                         "preview_note": preview_note,
+                        "monitor_last_note": monitor_last_note,
                         "use_screen_region": use_screen_region,
                         "screen_region": tuple(json.loads(screen_region))
                     }
@@ -466,8 +470,8 @@ class SessionDB:
             with conn:
                 screen_region = json.dumps(session["screen_region"])
                 conn.execute("""
-                    INSERT INTO sessions (name, AppName, WindowTitle, continuous_recording, auto_update, open_in_browser, preview_note, use_screen_region, screen_region)
-                    VALUES (:name, :AppName, :WindowTitle, :continuous_recording, :auto_update, :open_in_browser, :preview_note, :use_screen_region, :screen_region);
+                    INSERT INTO sessions (name, AppName, WindowTitle, continuous_recording, auto_update, open_in_browser, preview_note, monitor_last_note, use_screen_region, screen_region)
+                    VALUES (:name, :AppName, :WindowTitle, :continuous_recording, :auto_update, :open_in_browser, :preview_note, :monitor_last_note, :use_screen_region, :screen_region);
                 """, {"name": name} | session | {"screen_region": screen_region})
 
     def delete_session(self, name: str) -> None:
@@ -501,7 +505,7 @@ class SessionDB:
         # if key not in session:
         #     logger.error("key '%s' is not a valid SessionKey")
         #     return
-
+        # print(f"update_session: {session_name} {key} {value}")
         if session[key] == value:
             return
 

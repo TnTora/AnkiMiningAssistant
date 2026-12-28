@@ -80,7 +80,7 @@ class AnkiNote:
 
 class AnkiContext:
     previous_notes: set[int] = set()
-    last_note: AnkiNote | None = None
+    current_note: AnkiNote | None = None
     curr_status: AnkiStatus = AnkiStatus.STOPPED
     start_session: datetime = datetime.now()
 
@@ -179,6 +179,13 @@ def get_last_note() -> int:
     raise AnkiError("No note found")
 
 
+def get_selected_note() -> int:
+    results = invoke("guiSelectedNotes")
+    if results:
+        return max(results)
+    raise AnkiError("No note found")
+
+
 def get_note_info(note: int) -> dict[str, Any]:
     results = invoke("notesInfo", notes=[note])
     note_type = results[0]["modelName"]
@@ -229,7 +236,7 @@ def estimate_last_interval(buffer_copy: "Sequence[audio.AudioInterval]") -> tupl
 
 
 def manual_update_note(window: Window | None, screen_region: tuple[int, ...] | None, *, update_img: bool = True, update_audio: bool = True) -> None:
-    if AnkiContext.last_note is None:
+    if AnkiContext.current_note is None:
         anki_signals.note_update_info.emit("No note selected")
         return
 
@@ -245,7 +252,7 @@ def manual_update_note(window: Window | None, screen_region: tuple[int, ...] | N
 
     if update_img and not update_audio:
         screenshot._take_screenshot(window=window, screen_region=screen_region, curr_time=curr_time, save_path=img_path)  # noqa: SLF001
-        update_fields[AnkiSettings.picture[AnkiContext.last_note.noteType]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
+        update_fields[AnkiSettings.picture[AnkiContext.current_note.noteType]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
     else:
         images: list[screenshot.ImageStored] = []
         if update_img:
@@ -268,18 +275,18 @@ def manual_update_note(window: Window | None, screen_region: tuple[int, ...] | N
             with sf.SoundFile(file=audio_path, mode="w", channels=audio.buffers["primary"].channels, samplerate=settings.audio.samplerate) as f:
                 for interval in islice(buffer_copy, audio_interval[0], audio_interval[1]):
                     f.write(interval.data)
-            update_fields[AnkiSettings.sentence_audio[AnkiContext.last_note.noteType]] = f"[sound:{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3]"
+            update_fields[AnkiSettings.sentence_audio[AnkiContext.current_note.noteType]] = f"[sound:{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3]"
 
         if img_idx:
             selected_img = images[img_idx]
             with open(img_path, "wb") as f:
                 f.write(selected_img.img_bytesIO.getbuffer())
-            update_fields[AnkiSettings.picture[AnkiContext.last_note.noteType]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
+            update_fields[AnkiSettings.picture[AnkiContext.current_note.noteType]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
 
 
     if update_fields:
-        AnkiContext.last_note.update(update_fields)
-        # update_note(AnkiContext.last_note.nid, update_fields)
+        AnkiContext.current_note.update(update_fields)
+        # update_note(AnkiContext.current_note.nid, update_fields)
 
 
 class FoundLine:
@@ -389,7 +396,7 @@ def note_update_confirmation(
     return line_audio, selected_img, line_update
 
 def auto_update_note(*, update_img: bool = True, update_audio: bool = True, confirmation: bool = False) -> None:  # noqa: C901
-    if AnkiContext.last_note is None:
+    if AnkiContext.current_note is None:
         anki_signals.note_update_info.emit("No note selected")
         return
 
@@ -405,7 +412,7 @@ def auto_update_note(*, update_img: bool = True, update_audio: bool = True, conf
     if util_sockets.selected_idxs:
         selected_line = manual_line_selection(util_sockets.selected_idxs)
     else:
-        selected_line = search_linesdb(AnkiContext.last_note.SentenceClean)
+        selected_line = search_linesdb(AnkiContext.current_note.SentenceClean)
 
     if selected_line is None:
         return
@@ -419,62 +426,63 @@ def auto_update_note(*, update_img: bool = True, update_audio: bool = True, conf
 
     if confirmation:
         res = note_update_confirmation(
-            AnkiContext.last_note, images, selected_line,
+            AnkiContext.current_note, images, selected_line,
             save_path=audio_path, update_audio=update_audio
         )
         if res is None:
             return
         line_audio, selected_img, line_update = res
-        update_fields[AnkiSettings.sentence[AnkiContext.last_note.noteType]] = line_update
+        update_fields[AnkiSettings.sentence[AnkiContext.current_note.noteType]] = line_update
     else:
         if update_audio:
             line_audio = audio.buffers["primary"].extract_line_audio(selected_line.line.time, selected_line.next_line_time, save_path=audio_path)
 
         selected_img = images[0] if images else None
 
-        if selected_line.line.text != AnkiContext.last_note.SentenceClean:
-            line_update = selected_line.line.text.replace(AnkiContext.last_note.SentenceClean, AnkiContext.last_note.Sentence)
-            update_fields[AnkiSettings.sentence[AnkiContext.last_note.noteType]] = line_update
+        if selected_line.line.text != AnkiContext.current_note.SentenceClean:
+            line_update = selected_line.line.text.replace(AnkiContext.current_note.SentenceClean, AnkiContext.current_note.Sentence)
+            update_fields[AnkiSettings.sentence[AnkiContext.current_note.noteType]] = line_update
 
     if selected_img:
         with open(img_path, "wb") as f:
             f.write(selected_img.img_bytesIO.getbuffer())
-        update_fields[AnkiSettings.picture[AnkiContext.last_note.noteType]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
+        update_fields[AnkiSettings.picture[AnkiContext.current_note.noteType]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
 
     if line_audio[0]:
-        update_fields[AnkiSettings.sentence_audio[AnkiContext.last_note.noteType]] = f"[sound:{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3]"
+        update_fields[AnkiSettings.sentence_audio[AnkiContext.current_note.noteType]] = f"[sound:{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3]"
 
-    AnkiContext.last_note.update(update_fields)
-    # update_note(AnkiContext.last_note.nid, update_fields)
+    AnkiContext.current_note.update(update_fields)
+    # update_note(AnkiContext.current_note.nid, update_fields)
 
 
 def monitor_last_note(widget_info_update=None):
-    first_fail = True
+    last_anki_err_msg = ""
     while True:
         try:
             if AnkiContext.curr_status != AnkiStatus.CONNECTED:
                 continue
 
-            last_note_tmp = get_last_note()
+            curr_note_tmp = get_last_note() if sessionsdb.current_session["monitor_last_note"] else get_selected_note()
 
-            if last_note_tmp == AnkiContext.last_note:
+            if curr_note_tmp == AnkiContext.current_note:
                 continue
 
-            last_note_info = get_note_info(last_note_tmp)
+            last_note_info = get_note_info(curr_note_tmp)
 
-            AnkiContext.last_note = AnkiNote(nid=last_note_tmp, info=last_note_info)
-            anki_signals.last_note_changed.emit(last_note_info["Expression"], AnkiContext.last_note.SentenceClean)
+            AnkiContext.current_note = AnkiNote(nid=curr_note_tmp, info=last_note_info)
+            anki_signals.last_note_changed.emit(last_note_info["Expression"], AnkiContext.current_note.SentenceClean)
 
-            if last_note_tmp not in AnkiContext.previous_notes:
-                AnkiContext.previous_notes.add(last_note_tmp)
-                if sessionsdb.current_session["auto_update"] and AnkiContext.last_note.nid > AnkiContext.start_session.timestamp()*1000:
+            if sessionsdb.current_session["monitor_last_note"] and curr_note_tmp not in AnkiContext.previous_notes:
+                AnkiContext.previous_notes.add(curr_note_tmp)
+                if sessionsdb.current_session["auto_update"] and AnkiContext.current_note.nid > AnkiContext.start_session.timestamp()*1000:
                     auto_update_note(confirmation=sessionsdb.current_session["preview_note"])
-        except AnkiError:
-            if AnkiContext.last_note is not None or first_fail:
-                first_fail = False
+        except AnkiError as e:
+            if AnkiContext.current_note is not None or e.msg != last_anki_err_msg:
+                last_anki_err_msg = e.msg
                 logger.info("No note found")
-                AnkiContext.last_note = None
-                anki_signals.last_note_changed.emit("No note found", "")
+                AnkiContext.current_note = None
+                err_detail = "" if e.msg == "No note found" else e.msg
+                anki_signals.last_note_changed.emit("No note found", err_detail)
         except Exception as e:
             # logger.warning("monitor_last_note: %s", e)
             logger.exception("monitor_last_note: ")

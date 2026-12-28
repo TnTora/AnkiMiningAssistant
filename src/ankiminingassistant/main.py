@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QMainWindow,
     QPushButton,
+    QRadioButton,
     QSizePolicy,
     QSlider,
     QStackedWidget,
@@ -406,8 +407,9 @@ class MainWindow(QMainWindow):
         # ------------- Anki GroupBox -------------------------------------------------------
 
         self.anki_box = QGroupBox("Anki")
+        self.anki_box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.anki_box.setMinimumWidth(370)
-        self.anki_box.setMaximumHeight(180)
+        # self.anki_box.setMaximumHeight(180)
 
         self.anki_font = QFont()
         self.anki_font.setPointSize(18)
@@ -416,6 +418,7 @@ class MainWindow(QMainWindow):
         self.sentence_font = QFont()
         self.sentence_font.setPointSize(15)
         self.anki_sentence = QLabel()
+        self.anki_sentence.setMinimumHeight(100)
         self.anki_sentence.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.anki_sentence.setWordWrap(True)
         self.anki_sentence.setFont(self.sentence_font)
@@ -446,6 +449,16 @@ class MainWindow(QMainWindow):
         self.preview_note_check.checkStateChanged.connect(
             self.set_check_setting_slot_gen("preview_note")
         )
+
+
+        self.anki_monitoring_type_label = QLabel("Monitor: ")
+        self.last_note_radio = QRadioButton("last note")
+        self.selected_note_radio = QRadioButton("selected note")
+        if sessionsdb.current_session["monitor_last_note"]:
+            self.last_note_radio.setChecked(True)
+        else:
+            self.selected_note_radio.setChecked(True)
+        self.last_note_radio.toggled.connect(self.set_anki_monitoring_last_note)
 
         # ------------- Monitoring Bar -------------------------------------------------------
 
@@ -595,9 +608,16 @@ class MainWindow(QMainWindow):
         self.anki_checks_layout.addWidget(self.open_in_browser_check)
         self.anki_checks_layout.addWidget(self.preview_note_check)
 
+        self.anki_monitoring_type_layout = QHBoxLayout()
+        self.anki_monitoring_type_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        self.anki_monitoring_type_layout.addWidget(self.anki_monitoring_type_label)
+        self.anki_monitoring_type_layout.addWidget(self.last_note_radio)
+        self.anki_monitoring_type_layout.addWidget(self.selected_note_radio)
+
         self.anki_box_layout = QVBoxLayout()
         self.anki_box_layout.addLayout(self.anki_info_grid)
         self.anki_box_layout.addLayout(self.anki_checks_layout)
+        self.anki_box_layout.addLayout(self.anki_monitoring_type_layout)
         self.anki_box.setLayout(self.anki_box_layout)
 
         self.top_right_vbox = QHBoxLayout()
@@ -719,7 +739,7 @@ class MainWindow(QMainWindow):
             self.audio_input_select.setCurrentText(curr_text)
 
     def refresh_anki_note(self) -> None:
-        anki.AnkiContext.last_note = None
+        anki.AnkiContext.current_note = None
 
     def add_listeners_status(self):
         for url in settings.general.listen_urls:
@@ -863,6 +883,7 @@ class MainWindow(QMainWindow):
             "auto_update": settings.anki.auto_update_last_note,
             "open_in_browser": settings.anki.open_note_in_gui,
             "preview_note": True,
+            "monitor_last_note": True,
             "use_screen_region": False,
             "screen_region": (0, 0, 0, 0),
         }
@@ -907,6 +928,11 @@ class MainWindow(QMainWindow):
         self.auto_update_check.setChecked(sessionsdb.current_session["auto_update"])
         self.open_in_browser_check.setChecked(sessionsdb.current_session["open_in_browser"])
         self.preview_note_check.setChecked(sessionsdb.current_session["preview_note"])
+
+        if sessionsdb.current_session["monitor_last_note"]:
+            self.last_note_radio.setChecked(True)
+        else:
+            self.selected_note_radio.setChecked(True)
 
         if settings.general.last_session == "Manual":
             self.auto_update_check.setEnabled(False)
@@ -1041,6 +1067,15 @@ class MainWindow(QMainWindow):
             state == Qt.CheckState.Checked
             )
         return set_check_setting
+
+    @Slot(bool)
+    def set_anki_monitoring_last_note(self, state: bool) -> None:  # noqa: FBT001
+        sessionsdb.update_session(
+            settings.general.last_session,
+            "monitor_last_note",
+            state
+        )
+        # anki.AnkiContext.current_note = None
 
     def toggle_screen_region(self, state: Qt.CheckState) -> None:
         sessionsdb.update_session(
