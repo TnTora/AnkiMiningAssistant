@@ -259,9 +259,12 @@ def manual_update_note(window: Window | None, screen_region: tuple[int, ...] | N
             screenshot._take_screenshot(window=window, screen_region=screen_region, curr_time=curr_time)  # noqa: SLF001
             images = list(screenshot.images_tmp.deque)
 
-        if update_audio:
+        if update_audio and "primary" in audio.buffers:
             buffer_copy = audio.buffers["primary"].copy_slice()
             interval_start, interval_end = estimate_last_interval(buffer_copy)
+        else:
+            anki_signals.note_update_info.emit("No audio buffer found")
+            return
 
         anki_signals.note_update_confirm.emit(images, buffer_copy, (interval_start, interval_end), "")
         res = anki_signals.wait_result()
