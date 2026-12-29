@@ -716,7 +716,8 @@ class MainWindow(QMainWindow):
         if platform == "darwin" and not check_and_ask_recording_permission():
             self.openAlertDialog(
                 "Screen & System Audio Recording Permission is needed for the screenshot functionality.\n\n"
-                "Grant it from System Settings Privacy & Secutity tab."
+                "Grant it from System Settings Privacy & Secutity tab.\n\nIf permissions were previously granted and this "
+                "message persists after reopening the app, remove it from the permission list by pressing the - button and manually add it again."
             )
 
         if not is_wayland:
