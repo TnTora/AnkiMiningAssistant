@@ -1,20 +1,14 @@
 import sys
 from typing import TYPE_CHECKING
 
-from PIL import Image
-from PIL.ImageQt import ImageQt
 from PySide6.QtCore import (
     Qt,
+    QThreadPool,
     Signal,
     Slot,
 )
 from PySide6.QtGui import (
-    QBrush,
-    QColor,
     QFont,
-    QPainter,
-    QPen,
-    QPixmap,
 )
 from PySide6.QtWidgets import (
     QDialog,
@@ -35,6 +29,7 @@ from PySide6.QtWidgets import (
 from util.audio import AudioInterval, PlayerState
 
 from .audio_bar import AudioBar
+from .thumbnail import Thumbnail
 
 if sys.platform in ["win32", "darwin"]:
     from util.audio.player_sd import PlayerWorkerSD
@@ -121,73 +116,6 @@ class SelectLineDialog(QDialog):
             return curr_idx
 
 
-class Thumbnail(QLabel):
-
-    clicked = Signal(int)
-
-    def __init__(self, img_src, w: int, index: int | None = None, *, selectable: bool = False):
-        super().__init__()
-        # self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        self.img_pixmap = None
-        self.selectable = selectable
-        self.selected = False
-        self.hover = False
-        self.img_width = w
-        self.index = index
-        self.setImage(img_src, w)
-        if selectable and self.index is None:
-            raise ValueError("missing or invalid index")
-
-    def setImage(self, img_src, w: int | None = None):
-        if w is not None:
-            self.img_width = w
-
-        with Image.open(img_src) as img:
-            qimg = ImageQt(img)
-            self.img_pixmap = QPixmap.fromImage(qimg).scaledToWidth(self.img_width, mode=Qt.TransformationMode.SmoothTransformation)
-
-        self.setPixmap(self.img_pixmap)
-
-    def setSelected(self, selected):
-        self.selected = selected
-        self.update()
-
-    def mousePressEvent(self, event):
-        if event.button() != Qt.MouseButton.LeftButton:
-            return
-        if self.selectable:
-            self.clicked.emit(self.index)
-
-    def enterEvent(self, event):
-        # self.setCursor(Qt.PointingHandCursor)
-        if self.selectable:
-            self.hover = True
-            self.update()
-
-    def leaveEvent(self, event):
-        # self.setCursor(Qt.ArrowCursor)
-        if self.selectable:
-            self.hover = False
-            self.update()
-
-    def paintEvent(self, arg__1):
-        super().paintEvent(arg__1)
-        if not self.selectable:
-            return
-        if not self.hover and not self.selected:
-            return
-        painter = QPainter(self)
-        pen = QPen()
-        pen.setColor(QColor(86, 86, 86, 180))
-        painter.setPen(pen)
-        brush = QBrush()
-        brush.setColor(QColor(22, 22, 22, 180))
-        brush.setStyle(Qt.BrushStyle.SolidPattern)
-        painter.setBrush(brush)
-
-        painter.drawRect(0, 0, self.size().width(), self.size().height())
-        painter.end()
-
 
 class NotePreviewDialog(QDialog):
     def __init__(  # noqa: PLR0915
@@ -227,13 +155,14 @@ class NotePreviewDialog(QDialog):
         if self.imgs:
             self.img_top_label = QLabel("Image Preview")
             self.img_top_label.setFont(self.header_font)
+            self.img_loader_threadpool = QThreadPool()
 
             self.curr_img = Thumbnail(self.imgs[0].img_bytesIO, 400)
 
             self.thumbnails = []
 
             for i in range(len(self.imgs)):
-                tmp_thumb = Thumbnail(self.imgs[i].img_bytesIO, w=100, index=i, selectable=True)
+                tmp_thumb = Thumbnail(self.imgs[i].img_bytesIO, w=100, index=i, selectable=True, threadpool=self.img_loader_threadpool)
                 tmp_thumb.clicked.connect(self.select_img)
                 self.thumbnails.append(tmp_thumb)
 
