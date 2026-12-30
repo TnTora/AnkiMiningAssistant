@@ -87,7 +87,13 @@ class AnkiNote:
     def __hash__(self) -> int:
         return hash(self.nid)
 
-    def get_necessary_fields(self, *, picture: bool, audio: bool) -> dict[str, str]:
+    def get_necessary_fields(self, *, picture: bool, audio: bool, strict: bool = True) -> dict[str, str]:
+        """
+        Get necessary note type fields, raise MissingAnkiFields based on strict.
+
+        strict: True - raise error if any field is missing
+                False - raise error if all fields are missing
+        """
         requested_fields = []
         tmp_fields = {
             "Sentence": self.registered_fields.get("Sentence", "")
@@ -106,7 +112,7 @@ class AnkiNote:
             else:
                 tmp_fields[field] = self.registered_fields[field]
 
-        if missing:
+        if (missing and strict) or (len(missing) == int(picture)+int(audio)):
             raise MissingAnkiFields(missing_fields=missing)
 
         return tmp_fields
@@ -282,7 +288,7 @@ def manual_update_note(window: Window | None, screen_region: tuple[int, ...] | N
         return
 
     try:
-        note_fields = AnkiContext.current_note.get_necessary_fields(picture=update_img, audio=update_audio)
+        note_fields = AnkiContext.current_note.get_necessary_fields(picture=update_img, audio=update_audio, strict=not (update_img and update_audio))
     except MissingAnkiFields as e:
         anki_signals.note_update_info.emit(f"Following fields not found: {", ".join(e.missing_fields)}.\n\nMake sure to configure them in Settings -> Anki")
         return
@@ -298,16 +304,20 @@ def manual_update_note(window: Window | None, screen_region: tuple[int, ...] | N
         update_fields[note_fields["Picture"]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
     else:
         images: list[screenshot.ImageStored] = []
-        if update_img:
+        if update_img and "Picture" in note_fields:
             screenshot._take_screenshot(window=window, screen_region=screen_region, curr_time=curr_time)  # noqa: SLF001
             images = list(screenshot.images_tmp.deque)
 
-        if update_audio and "primary" in audio.buffers:
+        if update_audio and "Sentence Audio" in note_fields:
+            if "primary" not in audio.buffers:
+                anki_signals.note_update_info.emit("No audio buffer found")
+                return
+
             buffer_copy = audio.buffers["primary"].copy_slice()
             interval_start, interval_end = estimate_last_interval(buffer_copy)
         else:
-            anki_signals.note_update_info.emit("No audio buffer found")
-            return
+            buffer_copy = None
+            interval_start, interval_end = 0, 0
 
         anki_signals.note_update_confirm.emit(images, buffer_copy, (interval_start, interval_end), "")
         res = anki_signals.wait_result()
@@ -317,7 +327,7 @@ def manual_update_note(window: Window | None, screen_region: tuple[int, ...] | N
 
         img_idx, audio_interval, _ = res
 
-        if audio_interval:
+        if audio_interval and buffer_copy:
             with sf.SoundFile(file=audio_path, mode="w", channels=audio.buffers["primary"].channels, samplerate=settings.audio.samplerate) as f:
                 for interval in islice(buffer_copy, audio_interval[0], audio_interval[1]):
                     f.write(interval.data)
@@ -417,6 +427,7 @@ def note_update_confirmation(
 
     buffer_copy = None
     audio_interval = None
+    line_audio = (None, None, None)
     if update_audio:
         line_audio = audio.buffers["primary"].extract_line_audio(selected_line.line.time, selected_line.next_line_time)
         buffer_copy: deque[audio.AudioInterval] | None = line_audio[0]
@@ -451,7 +462,7 @@ def auto_update_note(*, update_img: bool = True, update_audio: bool = True, conf
         return
 
     try:
-        note_fields = AnkiContext.current_note.get_necessary_fields(picture=update_img, audio=update_audio)
+        note_fields = AnkiContext.current_note.get_necessary_fields(picture=update_img, audio=update_audio, strict=not (update_img and update_audio))
     except MissingAnkiFields as e:
         anki_signals.note_update_info.emit(f"Following fields not found: {", ".join(e.missing_fields)}.\n\nMake sure to configure them in Settings -> Anki")
         return
@@ -471,7 +482,7 @@ def auto_update_note(*, update_img: bool = True, update_audio: bool = True, conf
 
     # next_line_time = selected_line["next"].time if selected_line["next"] else None
 
-    images = find_line_images(selected_line) if update_img else []
+    images = find_line_images(selected_line) if (update_img and "Picture" in note_fields) else []
 
     img_path = Path(AnkiSettings.media_dir) / f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"
     audio_path = Path(AnkiSettings.media_dir) / f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3"
@@ -479,7 +490,7 @@ def auto_update_note(*, update_img: bool = True, update_audio: bool = True, conf
     if confirmation:
         res = note_update_confirmation(
             AnkiContext.current_note, images, selected_line,
-            save_path=audio_path, update_audio=update_audio
+            save_path=audio_path, update_audio=(update_audio and "Sentence Audio" in note_fields)
         )
         if res is None:
             return
