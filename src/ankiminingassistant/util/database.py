@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import soundfile as sf
 
+from util.logging_setup import get_logger
 from util.shared import RecordingContext
 
 if TYPE_CHECKING:
@@ -22,9 +23,8 @@ if TYPE_CHECKING:
     from util.screenshot import ImageStored
     from util.sockets import LinesTempStorage, LineStored
 
-import logging
 
-logger = logging.getLogger("app_logger")
+logger = get_logger()
 
 config_base = getenv("APPDATA") or getenv("XDG_CONFIG_HOME") or "~/.config"
 config_path = Path(config_base).expanduser() / "AnkiMiningAssistant"
@@ -46,11 +46,7 @@ class AnkiSettings:
     auto_update_last_note: bool = True
     open_note_in_gui: bool = True
     deck: str = "*"
-    note_types = []
-    expression = {}
-    sentence = {}
-    picture = {}
-    sentence_audio = {}
+    registered_note_types = {}
     note_types_fields = {}
 
 
@@ -72,7 +68,7 @@ class ImageSettings:
     format: str = "WEBP"
     webp_quality: int = 80
     max_resolution: str = "1080p"
-    capture_interval: float = 1
+    capture_interval: float = 1.0
     pixel_ratio: float | None = None
     offsets = {
         "x": 0,
@@ -140,6 +136,8 @@ class Settings:
         if isinstance(old_value, timedelta) and isinstance(new_value, (int, float)):
             setattr(section_class, option, timedelta(seconds=new_value))
         elif (old_value is not None) and (type(old_value) is not type(new_value)):
+            # Consider raising an error
+            logger.debug("new_value: %s does not matches type: %s", new_value, type(old_value))
             return
         else:
             setattr(section_class, option, new_value)
@@ -254,11 +252,13 @@ class AudioDB:
                     WHERE type = 'interval'
                 """)
                 conn.execute("DELETE FROM inactive_intervals;")
+        RecordingContext.last_active_date = None
+        RecordingContext.total_offset = timedelta(seconds=0)
 
     @classmethod
     def insert_audio_gen(cls, audio_buffer: "Iterable[audio.AudioInterval]", channels: int):
         for interval in audio_buffer:
-            if interval.timestamp <= cls.last_loaded_timestamp:
+            if interval.time.timestamp() <= cls.last_loaded_timestamp:
                 continue
             # print(f"self.last_loaded_timestamp: {self.last_loaded_timestamp}; interval.timestamp: {interval.timestamp}")
 
@@ -267,7 +267,7 @@ class AudioDB:
             with sf.SoundFile(temp_audio, mode="w", format=cls.audio_format, channels=channels, samplerate=AudioSettings.samplerate) as f:
                 f.write(interval.data)
 
-            yield ("interval", temp_audio.getbuffer(), interval.vad, interval.timestamp)
+            yield ("interval", temp_audio.getbuffer(), interval.vad, interval.time.timestamp())
 
 
     def store_buffer_intervals(self, buffer: "audio.AudioBuffer") -> None:
@@ -281,7 +281,7 @@ class AudioDB:
                     DELETE FROM audio
                     WHERE type = 'interval'
                     AND timestamp < ?
-                """, (buffer[0].timestamp, ))
+                """, (buffer[0].time.timestamp(), ))
 
                 conn.executemany("""
                     INSERT INTO audio (type, data, vad, timestamp)
@@ -391,6 +391,7 @@ class SessionDB:
         "auto_update": False,
         "open_in_browser": True,
         "preview_note": False,
+        "monitor_last_note": True,
         "use_screen_region": False,
         "screen_region": (0, 0, 0, 0),
     }
@@ -402,7 +403,7 @@ class SessionDB:
         self.create_table()
         self.load_sessions()
         if "Manual" not in self.sessions_dict:
-            self.sessions_dict["Manual"] = self.manual_default
+            self.new_session("Manual", self.manual_default)
         try:
             self.current_session = self.sessions_dict[GeneralSettings.last_session]
         except KeyError:
@@ -420,6 +421,7 @@ class SessionDB:
                             auto_update     BOOLEAN,
                             open_in_browser BOOLEAN,
                             preview_note    BOOLEAN,
+                            monitor_last_note    BOOLEAN,
                             use_screen_region BOOLEAN,
                             screen_region
                 );""")
@@ -432,15 +434,16 @@ class SessionDB:
                     # session["screen_region"] = json.dumps(session["screen_region"])
                     screen_region = json.dumps(session["screen_region"])
                     conn.execute("""
-                        INSERT INTO sessions (name, AppName, WindowTitle, continuous_recording, auto_update, open_in_browser, preview_note, use_screen_region, screen_region)
-                        VALUES (:name, :AppName, :WindowTitle, :continuous_recording, :auto_update, :open_in_browser, :preview_note, :use_screen_region, :screen_region);
+                        INSERT INTO sessions (name, AppName, WindowTitle, continuous_recording, auto_update, open_in_browser, preview_note, monitor_last_note, use_screen_region, screen_region)
+                        VALUES (:name, :AppName, :WindowTitle, :continuous_recording, :auto_update, :open_in_browser, :preview_note, :monitor_last_note, :use_screen_region, :screen_region);
                     """, {"name": name} | session | {"screen_region": screen_region})
 
     def load_sessions(self) -> None:
+
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
-                for name, a_name, w_title, c_rec, a_up, open_gui, preview_note, use_screen_region, screen_region in conn.execute("""
-                    SELECT name, AppName, WindowTitle, continuous_recording, auto_update, open_in_browser, preview_note, use_screen_region, screen_region FROM sessions
+                for name, a_name, w_title, c_rec, a_up, open_gui, preview_note, monitor_last_note, use_screen_region, screen_region in conn.execute("""
+                    SELECT name, AppName, WindowTitle, continuous_recording, auto_update, open_in_browser, preview_note, monitor_last_note, use_screen_region, screen_region FROM sessions
                 """):
                     self.sessions_dict[name] = {
                         "AppName": a_name,
@@ -449,6 +452,7 @@ class SessionDB:
                         "auto_update": a_up,
                         "open_in_browser": open_gui,
                         "preview_note": preview_note,
+                        "monitor_last_note": monitor_last_note,
                         "use_screen_region": use_screen_region,
                         "screen_region": tuple(json.loads(screen_region))
                     }
@@ -463,8 +467,8 @@ class SessionDB:
             with conn:
                 screen_region = json.dumps(session["screen_region"])
                 conn.execute("""
-                    INSERT INTO sessions (name, AppName, WindowTitle, continuous_recording, auto_update, open_in_browser, preview_note, use_screen_region, screen_region)
-                    VALUES (:name, :AppName, :WindowTitle, :continuous_recording, :auto_update, :open_in_browser, :preview_note, :use_screen_region, :screen_region);
+                    INSERT INTO sessions (name, AppName, WindowTitle, continuous_recording, auto_update, open_in_browser, preview_note, monitor_last_note, use_screen_region, screen_region)
+                    VALUES (:name, :AppName, :WindowTitle, :continuous_recording, :auto_update, :open_in_browser, :preview_note, :monitor_last_note, :use_screen_region, :screen_region);
                 """, {"name": name} | session | {"screen_region": screen_region})
 
     def delete_session(self, name: str) -> None:
@@ -495,10 +499,10 @@ class SessionDB:
     def update_session(self, session_name: str , key: "SessionKeys", value: Any) -> None:
         session = self.sessions_dict[session_name]
 
-        if key not in session:
-            logger.error("key '%s' is not a valid SessionKey")
-            return
-
+        # if key not in session:
+        #     logger.error("key '%s' is not a valid SessionKey")
+        #     return
+        # print(f"update_session: {session_name} {key} {value}")
         if session[key] == value:
             return
 
@@ -518,10 +522,11 @@ class SessionDB:
 class DBUpdateManager(threading.Thread):
     STOP = object()
 
-    def __init__(self, db_path: Path, audio_buffer: "audio.AudioBuffer") -> None:
+    def __init__(self, db_path: Path, audio_buffer: "audio.AudioBuffer", text_buffer: "LinesTempStorage") -> None:
         super().__init__()
         self.db_path = db_path
         self.audio_buffer = audio_buffer
+        self.text_buffer = text_buffer
         self.update_threshold = 100 # number of audio intervals that trigger the update each interval last 32ms
         self.msgs = queue.Queue()
         self.to_add: DBPendingUpdates = {
@@ -551,6 +556,7 @@ class DBUpdateManager(threading.Thread):
         start_time = last_active_date - RecordingContext.total_offset - GeneralSettings.storage_time_limit
         logger.debug("Updating DB: threshold=%s, total_offset = %s, last_active_date = %s", start_time, RecordingContext.total_offset, last_active_date)
         self.audio_buffer.trim_inactive_intervals(start_time)
+        self.text_buffer.trim_extra()
         with closing(sqlite3.connect(self.db_path)) as conn:
             with conn:
                 # ----- DELETE ---------

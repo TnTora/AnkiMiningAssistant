@@ -1,9 +1,13 @@
 import sys
 import threading
 from queue import Queue
+from typing import TYPE_CHECKING
 
 from util.custom_typings import AudioInputDevice
 from util.database import AudioSettings
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 if sys.platform == "darwin":
     # Until loopback support on macOS is officially added to SoundCard, suppress the warning.
@@ -12,7 +16,7 @@ if sys.platform == "darwin":
     warnings.filterwarnings("ignore", "macOS does not support loopback recording functionality")
 
 
-def get_audio_inputs_sc() -> tuple:
+def get_audio_inputs_sc() -> "tuple[Sequence[AudioInputDevice], int | None]":
     # import soundcard here to avoid initializing thread to MTA on Windows
     # which would conflict with PySide initializing it to STA
     import soundcard as sc  # noqa: PLC0415

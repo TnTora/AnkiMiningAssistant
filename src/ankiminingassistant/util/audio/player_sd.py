@@ -21,6 +21,9 @@ class PlayerWorkerSD(Thread):
 
     def __init__(self, player_state: PlayerState, audio_data: "Sequence[audio.AudioInterval] | None" = None) -> None:
         super().__init__()
+        # reinitialize sounddevice in case the default device changed since as of this time there is no hotplug feature
+        sd._terminate()  # noqa: SLF001
+        sd._initialize()  # noqa: SLF001
         self.player_state = player_state
         self.buffer = audio.buffers["primary"]
         self.frozen_deque = audio_data

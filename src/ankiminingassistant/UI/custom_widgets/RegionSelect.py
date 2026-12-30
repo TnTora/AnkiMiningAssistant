@@ -20,6 +20,7 @@ from util.database import sessionsdb, settings
 
 class RegionSelect(QWidget):
     cancelled = Signal()
+    finished = Signal()
 
     def __init__(self, x: int | None = None, y: int | None = None, w: int | None = None, h: int | None = None):
         super().__init__()
@@ -69,6 +70,7 @@ class RegionSelect(QWidget):
 
     def cancel(self):
         self.cancelled.emit()
+        self.finished.emit()
         self.close()
 
     def reset_selection(self):
@@ -95,6 +97,7 @@ class RegionSelect(QWidget):
             "screen_region",
             coords
         )
+        self.finished.emit()
         self.close()
 
     def adjust_selection_box(self):

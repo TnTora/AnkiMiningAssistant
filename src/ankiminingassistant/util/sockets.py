@@ -1,6 +1,5 @@
 import asyncio
 import json
-import logging
 import threading
 from collections import deque
 from collections.abc import Iterator
@@ -10,12 +9,13 @@ import shiboken6
 import websockets
 from PySide6.QtCore import QObject, Signal
 
-from util import audio, database
+from util import audio, database, screenshot
 from util.database import GeneralSettings, linedb
-from util.screenshot import _take_screenshot
+from util.logging_setup import get_logger
+from util.platform_util import Window
 from util.shared import RecordingContext
 
-logger = logging.getLogger("app_logger")
+logger = get_logger()
 
 ws_server: "WebsocketManagerThread | None" = None
 selected_idxs: tuple[int, ...] = ()
@@ -33,6 +33,7 @@ class SocketsSignals(QObject):
     ws_state = Signal(int)
     listener_state = Signal(str, int)
     line_received = Signal(object)
+    line_deleted = Signal(int)
 
 
 socket_signals = SocketsSignals()
@@ -41,7 +42,7 @@ socket_signals = SocketsSignals()
 class LineStored:
     __slots__ = ["text", "time"]
 
-    def __init__(self, text: str, time: datetime | None) -> None:
+    def __init__(self, text: str, time: datetime | None = None) -> None:
         self.text: str = text
         self.time: datetime = time or datetime.now()
 
@@ -63,7 +64,7 @@ class LinesTempStorage:
         self.deque.append(x)
         if database.db_update_manager:
             database.db_update_manager.put(("lines", x))
-        self.trim_extra()
+        # self.trim_extra()
         socket_signals.line_received.emit(x)
 
     def trim_extra(self) -> None:
@@ -72,6 +73,7 @@ class LinesTempStorage:
         threshold = last_active_date - RecordingContext.total_offset - GeneralSettings.storage_time_limit
         while self.deque:
             if self.deque[0].time < threshold:
+                socket_signals.line_deleted.emit(0)
                 self.deque.popleft()
             else:
                 break
@@ -86,22 +88,17 @@ class LinesTempStorage:
 text_stored = LinesTempStorage()
 
 
-def manual_line_selection(idxs: tuple | list) -> dict:
-    text_copy = list(text_stored.deque)
-    tmp_line = LineStored(text="", time=datetime.now())
-    for i in idxs:
-        curr_line = text_copy[i]
-        tmp_line.text += " " + curr_line.text
-        tmp_line.time = min(tmp_line.time, curr_line.time)
-    selected_line = {"line": tmp_line, "next": None}
-    if len(text_copy) > idxs[-1]+1:
-        selected_line["next"] = text_copy[idxs[-1]+1]
-    return selected_line
-
-
 class WebsocketManagerThread(threading.Thread):
-    def __init__(self, ws_port: int, listen_urls: list[str] | None = None) -> None:
+    def __init__(self,
+        ws_port: int,
+        listen_urls: list[str] | None = None,
+        window: Window | None = None,
+        screen_region: tuple[int, ...] | None = None
+    ) -> None:
+
         super().__init__(daemon=True)
+        self.window = window
+        self.screen_region = screen_region
         self._loop = None
         self.clients = set()
         self._event = threading.Event()
@@ -112,6 +109,8 @@ class WebsocketManagerThread(threading.Thread):
         self.unsent_text = []
         self.listen_urls: list[str] = listen_urls if listen_urls is not None else []
         self.text_received = asyncio.Queue()
+
+        self.take_screenshot = self._take_screenshot if window or screen_region else self.do_nothing
 
     @property
     def loop(self):
@@ -126,6 +125,16 @@ class WebsocketManagerThread(threading.Thread):
             self.main_task.cancel()
         socket_signals.ws_state.emit(0)
         socket_signals.listener_state.emit("all", 0)
+
+
+    def _take_screenshot(self, line_time: datetime) -> None:
+        ss_task = asyncio.create_task(
+            asyncio.to_thread(screenshot._take_screenshot,window=self.window, screen_region=self.screen_region, curr_time=line_time, wait_sec=0.2)  # noqa: SLF001
+        )
+        self.ss_tasks.append(ss_task)
+
+    def do_nothing(*args) -> None:
+        pass
 
     async def send_to_texthooker(self) -> None:
         while True:
@@ -216,8 +225,7 @@ class WebsocketManagerThread(threading.Thread):
                     text_stored.append(LineStored(text=sentence, time=line_time))
                     if audio.record_audio_buffer:
                         audio.record_audio_buffer.resume_recording()
-                    ss_task = asyncio.create_task(asyncio.to_thread(_take_screenshot, line_time, wait_sec=0.2))
-                    self.ss_tasks.append(ss_task)
+                    self.take_screenshot(line_time)
 
     async def new_listener(self, url: str) -> None:
         is_Luna = False

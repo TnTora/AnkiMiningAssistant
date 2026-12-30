@@ -40,21 +40,23 @@ from PySide6.QtWidgets import (
     QListWidget,
     QMainWindow,
     QPushButton,
+    QRadioButton,
     QSizePolicy,
     QSlider,
+    QStackedWidget,
     QStatusBar,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
-from UI.custom_widgets import CalibrationDialog, RegionSelect
+from UI.custom_widgets import CalibrationDialog, RegionSelect, StatusIndicator
 from UI.custom_widgets.confirmation_dialog import (
     AlertDialog,
     NotePreviewDialog,
     SelectLineDialog,
 )
 from UI.settings_gui import SettingsWindow
-from util import anki, audio, database, screenshot
+from util import anki, audio, database, screenshot, shared
 from util import sockets as util_sockets
 from util.database import (
     audiodb,
@@ -63,9 +65,10 @@ from util.database import (
     sessionsdb,
     settings,
 )
+from util.logging_setup import get_logger
 from util.platform_util import (
+    Window,
     config_path,
-    # Window,
     getAllApps,
     getAppWindows,
     is_wayland,
@@ -74,6 +77,7 @@ from util.platform_util import (
 
 if platform == "darwin":
     from util.AggregateDevice import createAggregateDevice, destroyAggregateDevice
+    from util.platform_util import check_and_ask_recording_permission
 
 
 
@@ -85,38 +89,40 @@ else:
     PlayerWorker = PlayerWorkerSC
 
 if TYPE_CHECKING:
-    from util.custom_typings import Session, SessionKeysBool
-
-import logging
-
-logger = logging.getLogger("app_logger")
-logger.setLevel(logging.DEBUG)
-
-log_path = config_path / "last_run.log"
-fh = logging.FileHandler(str(log_path), mode="w")
-fh.setLevel(logging.DEBUG)
-
-ch = logging.StreamHandler()
-ch.setLevel(logging.INFO)
-
-formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
-fh.setFormatter(formatter)
-ch.setFormatter(formatter)
-
-logger.addHandler(fh)
-logger.addHandler(ch)
+    from util.custom_typings import AudioInputDevice, Session, SessionKeysBool
 
 
-def _startMonitoring(audio_input) -> None:
+logger = get_logger()
 
-    database.db_update_manager = database.DBUpdateManager(database.database_path, audio.buffers["primary"])
+
+def _startMonitoring(audio_input: "AudioInputDevice", window: Window | None) -> None:
+    screen_region=sessionsdb.current_session["screen_region"] if sessionsdb.current_session["use_screen_region"] else None
+
+    database.db_update_manager = database.DBUpdateManager(
+        database.database_path,
+        audio.buffers["primary"],
+        util_sockets.text_stored
+    )
     database.db_update_manager.start()
 
     audio.record_audio_buffer = audio.recordAudioBuffer(audio_input)
     audio.record_audio_buffer.start()
 
-    screenshot.screenshot_manager = screenshot.ScreenshotManager(interval=settings.image.capture_interval)
-    screenshot.screenshot_manager.start()
+    if window or screen_region:
+        screenshot.screenshot_manager = screenshot.ScreenshotManager(
+            interval=settings.image.capture_interval,
+            window=window,
+            screen_region=screen_region
+        )
+        screenshot.screenshot_manager.start()
+
+    util_sockets.ws_server = util_sockets.WebsocketManagerThread(
+        ws_port=settings.general.ws_port,
+        listen_urls=settings.general.listen_urls,
+        window=window,
+        screen_region=screen_region
+    )
+    util_sockets.ws_server.start()
 
 
 def _stopMonitoring() -> None:
@@ -135,6 +141,9 @@ def _stopMonitoring() -> None:
         database.db_update_manager.stop()
         database.db_update_manager.join()
         database.db_update_manager = None
+
+    if util_sockets.ws_server:
+        util_sockets.ws_server.stop_server()
 
 
 if is_wayland:
@@ -273,7 +282,7 @@ class MainWindow(QMainWindow):
         self.windows: list = []
         self.curr_win = None
         self.audio_inputs, preferred_idx = audio.get_audio_inputs()
-        self.audio_input = None
+        self.audio_input: AudioInputDevice | None = None
         self.player_state = audio.PlayerState()
 
         self.av_monitoring = False
@@ -286,13 +295,11 @@ class MainWindow(QMainWindow):
         # ------------- Creating Widgets -------------------------------------------------------
         # --------------------------------------------------------------------------------------
 
+        # ------------- Session GroupBox -------------------------------------------------------
+
         self.session_box = QGroupBox("Session")
         self.session_box.setFixedWidth(280)
         self.session_box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-
-        self.anki_box = QGroupBox("Anki")
-        self.anki_box.setMinimumWidth(370)
-        self.anki_box.setMaximumHeight(180)
 
         self.session_select = SessionComboBox()  #QComboBox()
         self.session_select.setEditable(True)
@@ -301,14 +308,12 @@ class MainWindow(QMainWindow):
         # self.session_select.focusOutEvent = self.update_session_name
 
         self.del_session_button = QPushButton("-")
-        self.del_session_button.setMinimumWidth(21)
-        self.del_session_button.setMaximumWidth(21)
+        self.del_session_button.setFixedWidth(self.session_select.sizeHint().height())
         self.del_session_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.del_session_button.released.connect(self.del_session)
 
         self.new_session_button = QPushButton("+")
-        self.new_session_button.setMinimumWidth(21)
-        self.new_session_button.setMaximumWidth(21)
+        self.new_session_button.setFixedWidth(self.session_select.sizeHint().height())
         self.new_session_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.new_session_button.released.connect(self.add_session)
 
@@ -334,9 +339,20 @@ class MainWindow(QMainWindow):
         self.audio_input_sel_label = QLabel("Audio Input: ")
 
         self.audio_input_select = QComboBox()
+        self.audio_input_select.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.audio_input_select.addItems([audio_input.name for audio_input in self.audio_inputs])
         self.audio_input_select.addItem("**No Input Selected**")
         self.audio_input_select.currentIndexChanged.connect(self.set_audio_input)
+
+        self.audio_input_refresh_button_font = QFont()
+        self.audio_input_refresh_button_font.setPixelSize(20)
+
+        self.audio_input_refresh_button = QPushButton("⟳")
+        self.audio_input_refresh_button.setFixedWidth(self.audio_input_select.sizeHint().height())
+        self.audio_input_refresh_button.setFixedHeight(self.audio_input_select.sizeHint().height())
+        self.audio_input_refresh_button.setFont(self.audio_input_refresh_button_font)
+        self.audio_input_refresh_button.setStyleSheet("QPushButton { padding: 0px; padding-bottom: 2px}")
+        self.audio_input_refresh_button.released.connect(self.refresh_audio_inputs)
 
         self.screen_region_check = QCheckBox("Use screen region: ")
         self.screen_region_check.checkStateChanged.connect(
@@ -355,6 +371,8 @@ class MainWindow(QMainWindow):
         self.continuous_recording.checkStateChanged.connect(
             self.set_check_setting_slot_gen("continuous_recording")
         )
+
+        # ------------- Tool Buttons -------------------------------------------------------
 
         # Screenshot Button
         self.rec_screen_button = QToolButton()
@@ -386,6 +404,13 @@ class MainWindow(QMainWindow):
             self.update_note_button_slot_gen(update_img=True, update_audio=True)
         )
 
+        # ------------- Anki GroupBox -------------------------------------------------------
+
+        self.anki_box = QGroupBox("Anki")
+        self.anki_box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.anki_box.setMinimumWidth(370)
+        # self.anki_box.setMaximumHeight(180)
+
         self.anki_font = QFont()
         self.anki_font.setPointSize(18)
         self.anki_last_card = QLabel()
@@ -393,9 +418,20 @@ class MainWindow(QMainWindow):
         self.sentence_font = QFont()
         self.sentence_font.setPointSize(15)
         self.anki_sentence = QLabel()
+        self.anki_sentence.setMinimumHeight(100)
         self.anki_sentence.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.anki_sentence.setWordWrap(True)
         self.anki_sentence.setFont(self.sentence_font)
+
+        self.anki_note_refresh_button_font = QFont()
+        self.anki_note_refresh_button_font.setPixelSize(20)
+
+        # Refresh button geometry is set in the layout section
+        self.anki_note_refresh_button = QPushButton("⟳", self.anki_box)
+        self.anki_note_refresh_button.setFont(self.anki_note_refresh_button_font)
+        self.anki_note_refresh_button.setStyleSheet("QPushButton { padding: 0px; padding-bottom: 2px}")
+        self.anki_note_refresh_button.setFixedSize(21,21)
+        self.anki_note_refresh_button.released.connect(self.refresh_anki_note)
 
         self.auto_update_check = QCheckBox("Auto Update")
 
@@ -414,7 +450,29 @@ class MainWindow(QMainWindow):
             self.set_check_setting_slot_gen("preview_note")
         )
 
+
+        self.anki_monitoring_type_label = QLabel("Monitor: ")
+        self.last_note_radio = QRadioButton("last note")
+        self.selected_note_radio = QRadioButton("selected note")
+        if sessionsdb.current_session["monitor_last_note"]:
+            self.last_note_radio.setChecked(True)
+        else:
+            self.selected_note_radio.setChecked(True)
+        self.last_note_radio.toggled.connect(self.set_anki_monitoring_last_note)
+
+        # ------------- Monitoring Bar -------------------------------------------------------
+
+        self.monitoring_button = QPushButton("Start Monitoring")
+        self.monitoring_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.monitoring_button.released.connect(self.toggleMonitoring)
+        self.monitoring_button.setEnabled(False)
+
+        self.play_button = QPushButton("Play")
+        self.play_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.play_button.released.connect(self.playAudio)
+
         self.audio_slider = QSlider()
+        # self.audio_slider.setSizePolicy(QSizePolicy.Policy.MinimumExpanding, QSizePolicy.Policy.Fixed)
         self.audio_slider.setMinimum(0)
         self.audio_slider.setMaximum(10000)
         self.audio_slider.setValue(0)
@@ -423,13 +481,50 @@ class MainWindow(QMainWindow):
         self.audio_slider.sliderPressed.connect(self.slider_pressed)
         self.audio_slider.sliderReleased.connect(self.slider_released)
 
-        self.play_button = QPushButton("Play")
-        self.play_button.released.connect(self.playAudio)
+
+        self.player_widget = QWidget()
+        self.player_h_layout = QHBoxLayout()
+        self.player_h_layout.setContentsMargins(0, 0, 0, 0)
+        self.player_h_layout.addWidget(self.play_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.player_h_layout.addWidget(self.audio_slider)
+        self.player_h_layout.setStretchFactor(self.audio_slider, 2)
+        self.player_widget.setLayout(self.player_h_layout)
+
+
+        self.monitoring_status = StatusIndicator("Status: ", shared.signals.monitoring_state)
+        self.vad_status = StatusIndicator("Voice: ", audio.audio_signals.vad_state)
+        self.screenshot_status = StatusIndicator("Screenshots: ", screenshot.signals.screenshot_state)
+
+
+        self.monitoring_status_widgets = QWidget()
+        # self.monitoring_status_widgets.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Maximum)
+        self.monitoring_status_h_layout = QHBoxLayout()
+        self.monitoring_status_h_layout.setContentsMargins(0, 0, 0, 0)
+        self.monitoring_status_h_layout.setSpacing(10)
+        # AlignRight since StatusIndicator inverts layout
+        self.monitoring_status_h_layout.addWidget(self.monitoring_status, alignment=Qt.AlignmentFlag.AlignRight)
+        self.monitoring_status_h_layout.addWidget(self.vad_status, alignment=Qt.AlignmentFlag.AlignRight)
+        self.monitoring_status_h_layout.addWidget(self.screenshot_status, alignment=Qt.AlignmentFlag.AlignRight)
+        self.monitoring_status_h_layout.setStretchFactor(self.screenshot_status, 1)
+        self.monitoring_status_widgets.setLayout(self.monitoring_status_h_layout)
+
+
+        self.monitoring_status_player_stacked = QStackedWidget()
+        self.monitoring_status_player_stacked.setContentsMargins(0, 0, 0, 0)
+        self.monitoring_status_player_stacked.setSizePolicy(QSizePolicy.Policy.MinimumExpanding, QSizePolicy.Policy.Maximum)
+        self.monitoring_status_player_stacked.addWidget(self.player_widget)
+        self.monitoring_status_player_stacked.addWidget(self.monitoring_status_widgets)
+        self.monitoring_status_player_stacked.setCurrentWidget(self.player_widget)
+
+
+        # ------------- Bottom Buttons ---------------------------------------------------------
 
         self.show_lines_label = ClickableLabel("∨ Hide Lines")  # noqa: RUF001
         self.show_lines_label.clicked.connect(self.toggle_lines)
         self.settings_button = QPushButton("Settings")
         self.settings_button.released.connect(self.open_config)
+
+        # ------------- Lines List -------------------------------------------------------------
 
         self.listwidget = QListWidget()
         self.list_font = QFont()
@@ -448,10 +543,6 @@ class MainWindow(QMainWindow):
             self.show_lines_label.setText("> Show Lines")
             self.listwidget.hide()
 
-        self.monitoring_button = QPushButton("Start Monitoring")
-        self.monitoring_button.released.connect(self.toggleMonitoring)
-        self.monitoring_button.setEnabled(False)
-
         # --------------------------------------------------------------------------------------
         # ------------- Building Layout --------------------------------------------------------
         # --------------------------------------------------------------------------------------
@@ -464,6 +555,11 @@ class MainWindow(QMainWindow):
         self.session_combo_layout.addWidget(self.del_session_button)
         self.session_combo_layout.addWidget(self.new_session_button)
         self.session_combo_layout.setStretch(0, 1)
+
+        self.session_audio_input_layout = QHBoxLayout()
+        self.session_audio_input_layout.addWidget(self.audio_input_select)
+        self.session_audio_input_layout.addWidget(self.audio_input_refresh_button)
+        self.session_audio_input_layout.setStretchFactor(self.audio_input_select, 1)
 
         self.screen_region_hbox = QHBoxLayout()
         self.screen_region_hbox.setContentsMargins(0, 10, 0, 5)
@@ -481,7 +577,7 @@ class MainWindow(QMainWindow):
             self.session_box_layout.addWidget(self.window_select)
 
         self.session_box_layout.addWidget(self.audio_input_sel_label)
-        self.session_box_layout.addWidget(self.audio_input_select)
+        self.session_box_layout.addLayout(self.session_audio_input_layout)
         self.session_box_layout.addLayout(self.screen_region_hbox)
         self.session_box_layout.addWidget(self.continuous_recording)
         self.session_box.setLayout(self.session_box_layout)
@@ -503,7 +599,8 @@ class MainWindow(QMainWindow):
         self.anki_info_grid.addWidget(QLabel("Expression:"), 0, 0, alignment=Qt.AlignmentFlag.AlignVCenter)
         self.anki_info_grid.addWidget(QLabel("Sentence:"), 1, 0, alignment=Qt.AlignmentFlag.AlignTop)
         self.anki_info_grid.addWidget(self.anki_last_card, 0, 1)
-        self.anki_info_grid.addWidget(self.anki_sentence, 1, 1)
+        self.anki_info_grid.addWidget(self.anki_sentence, 1, 1, 2, 1)
+        self.anki_info_grid.addWidget(self.anki_note_refresh_button, 2, 0, alignment=Qt.AlignmentFlag.AlignLeft)
 
         self.anki_checks_layout = QHBoxLayout()
         self.anki_checks_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
@@ -511,9 +608,16 @@ class MainWindow(QMainWindow):
         self.anki_checks_layout.addWidget(self.open_in_browser_check)
         self.anki_checks_layout.addWidget(self.preview_note_check)
 
+        self.anki_monitoring_type_layout = QHBoxLayout()
+        self.anki_monitoring_type_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        self.anki_monitoring_type_layout.addWidget(self.anki_monitoring_type_label)
+        self.anki_monitoring_type_layout.addWidget(self.last_note_radio)
+        self.anki_monitoring_type_layout.addWidget(self.selected_note_radio)
+
         self.anki_box_layout = QVBoxLayout()
         self.anki_box_layout.addLayout(self.anki_info_grid)
         self.anki_box_layout.addLayout(self.anki_checks_layout)
+        self.anki_box_layout.addLayout(self.anki_monitoring_type_layout)
         self.anki_box.setLayout(self.anki_box_layout)
 
         self.top_right_vbox = QHBoxLayout()
@@ -521,15 +625,18 @@ class MainWindow(QMainWindow):
         self.top_right_vbox.addLayout(self.button_layout)
         self.top_right_vbox.addWidget(self.anki_box)
 
-        self.player_h_layout = QHBoxLayout()
-        self.player_h_layout.addWidget(self.monitoring_button)
-        self.player_h_layout.addWidget(self.play_button)
-        self.player_h_layout.addWidget(self.audio_slider)
+        self.monitoring_bar_h_layout = QHBoxLayout()
+        self.monitoring_bar_h_layout.setSpacing(5)
+        self.monitoring_bar_h_layout.setContentsMargins(0, 0, 0, 0)
+        self.monitoring_bar_h_layout.addWidget(self.monitoring_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.monitoring_bar_h_layout.addWidget(self.monitoring_status_player_stacked)
+        self.monitoring_bar_h_layout.setStretchFactor(self.monitoring_status_player_stacked, 1)
+
 
         self.right_vbox = QVBoxLayout()
         self.right_vbox.setContentsMargins(10, 0, 0, 0)
         self.right_vbox.addLayout(self.top_right_vbox)
-        self.right_vbox.addLayout(self.player_h_layout)
+        self.right_vbox.addLayout(self.monitoring_bar_h_layout)
 
         self.top_row = QHBoxLayout()
         self.top_row.setContentsMargins(20, 0, 20, 0)
@@ -551,50 +658,16 @@ class MainWindow(QMainWindow):
         self.main_layout.addLayout(self.middle_row)
         self.main_layout.addWidget(self.listwidget)
 
-        status_margin = 10 if "mac" in QApplication.style().name() else 0
-
-        status_style = f"""
-            QCheckBox::indicator:!enabled{{
-                background-color: #e50000;
-                border: 1px solid #e50000;
-                border-radius: 5px;
-                width: 9px;
-                height: 9px;
-                margin-right:{status_margin}px;
-            }}
-            QCheckBox::indicator:checked:!enabled{{
-                background-color: #27b700;
-                border: 1px solid #27b700;
-            }}
-            QCheckBox::indicator:indeterminate:!enabled{{
-                background-color: #e28204;
-                border: 1px solid #e28204;
-            }}
-            QCheckBox:!enabled{{
-                color: {self.palette().color(QPalette.ColorRole.Text).name()};
-            }}
-        """
 
         self.status_bar = QStatusBar()
-        self.status_bar.setStyleSheet(status_style)
         self.setStatusBar(self.status_bar)
 
-        self.anki_status = QCheckBox("Anki: ")
-        self.anki_status.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.anki_status.setTristate(True)
-        self.anki_status.setEnabled(False)
-        self.anki_status.setCheckState(Qt.CheckState.Unchecked)
-        # self.anki_status.setStyleSheet(status_style)
-
-        self.ws_status = QCheckBox("WS: ")
-        self.ws_status.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.ws_status.setTristate(True)
-        self.ws_status.setEnabled(False)
-        self.ws_status.setCheckState(Qt.CheckState.Unchecked)
-        # self.ws_status.setStyleSheet(status_style)
+        self.anki_status = StatusIndicator("Anki: ", anki.anki_signals.anki_status)
+        self.ws_status = StatusIndicator("WS: ", util_sockets.socket_signals.ws_state)
 
         self.listeners_status = {}
 
+        # self.status_bar.addPermanentWidget(self.vad_status)
         self.status_bar.addPermanentWidget(self.anki_status)
         self.status_bar.addPermanentWidget(self.ws_status)
 
@@ -625,12 +698,11 @@ class MainWindow(QMainWindow):
         else:
             self.audio_input_select.setCurrentText("**No Input Selected**")
 
-        util_sockets.socket_signals.ws_state.connect(self.update_ws_status)
         util_sockets.socket_signals.listener_state.connect(self.update_listener_status)
-        util_sockets.socket_signals.line_received.connect(self.update_listwidget)
+        util_sockets.socket_signals.line_received.connect(self.add_line_listwidget)
+        util_sockets.socket_signals.line_deleted.connect(self.remove_line_listwidget)
 
-        anki.anki_signals.anki_status.connect(self.update_anki_status)
-        anki.anki_signals.last_note_changed.connect(self.update_anki_note_info)
+        anki.anki_signals.curr_note_changed.connect(self.update_anki_note_info)
         anki.anki_signals.note_update_info.connect(self.openAlertDialog)
         anki.anki_signals.note_update_select_line.connect(self.openLineSelectionDialog)
         anki.anki_signals.note_update_confirm.connect(self.openConfirmDialog)
@@ -641,6 +713,13 @@ class MainWindow(QMainWindow):
             self.update_play_button
         )
 
+        if platform == "darwin" and not check_and_ask_recording_permission():
+            self.openAlertDialog(
+                "Screen & System Audio Recording Permission is needed for the screenshot functionality.\n\n"
+                "Grant it from System Settings Privacy & Secutity tab.\n\nIf permissions were previously granted and this "
+                "message persists after reopening the app, remove it from the permission list by pressing the - button and manually add it again."
+            )
+
         if not is_wayland:
             # Start thread to monitor apps/windows
             self.threadpool = QThreadPool()
@@ -649,43 +728,48 @@ class MainWindow(QMainWindow):
             self.update_worker.signals.update_apps.connect(self.update_apps_combo)
             self.update_worker.signals.update_windows.connect(self.update_windows_combo)
 
-        # Start the main websocket server and handle the connections that will listen for new lines
-        util_sockets.ws_server = util_sockets.WebsocketManagerThread(ws_port=settings.general.ws_port, listen_urls=settings.general.listen_urls)
-        util_sockets.ws_server.start()
-
         anki.start_monitoring_anki()
+
+    def refresh_audio_inputs(self) -> None:
+        with QSignalBlocker(self.audio_input_select) as blocker:
+            curr_text = self.audio_input_select.currentText()
+            self.audio_inputs, _ = audio.get_audio_inputs()
+            self.audio_input_select.clear()
+            self.audio_input_select.addItems([audio_input.name for audio_input in self.audio_inputs])
+            self.audio_input_select.addItem("**No Input Selected**")
+            self.audio_input_select.setCurrentText(curr_text)
+
+    def refresh_anki_note(self) -> None:
+        anki.AnkiContext.current_note = None
 
     def add_listeners_status(self):
         for url in settings.general.listen_urls:
             if url in self.listeners_status:
                 continue
+
             if not self.listeners_status:
-                tmp_status = QCheckBox("Listening: ")
+                tmp_status = StatusIndicator("Listening: ")
             else:
-                tmp_status = QCheckBox()
-            tmp_status.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-            tmp_status.setTristate(True)
-            tmp_status.setEnabled(False)
+                tmp_status = StatusIndicator()
+
             tmp_status.setToolTip(url)
-            tmp_status.setCheckState(Qt.CheckState.Unchecked)
 
             self.listeners_status[url] = tmp_status
             self.status_bar.addPermanentWidget(tmp_status)
 
+    @Slot()
     def update_listeners(self):
-        if util_sockets.ws_server is not None:
-            util_sockets.ws_server.stop_server()
-            util_sockets.ws_server.join()
-        util_sockets.ws_server = util_sockets.WebsocketManagerThread(ws_port=settings.general.ws_port, listen_urls=settings.general.listen_urls)
-
+        # if util_sockets.ws_server is not None:
+        #     util_sockets.ws_server.stop_server()
+        #     util_sockets.ws_server.join()
         self.add_listeners_status()
 
-        util_sockets.ws_server.start()
 
     def open_config(self) -> None:
         if self.settings_window is not None:
             self.settings_window = None
         self.settings_window = SettingsWindow()
+        self.settings_window.setting_alert.connect(self.openAlertDialog)
         self.settings_window.general_page.listeners_updated.connect(
             self.update_listeners
         )
@@ -693,17 +777,24 @@ class MainWindow(QMainWindow):
 
     def open_screen_region(self) -> None:
 
+        @Slot()
         def handle_cancel():
             if sessionsdb.current_session["screen_region"] == (0, 0, 0, 0):
                 self.screen_region_check.setChecked(False)
 
+        @Slot()
+        def handle_finish():
+            self.screen_region_window = None
+
         if is_wayland and settings.image.pixel_ratio is None:
+            #TODO: delete calibration window on finish
             self.calibration_window = CalibrationDialog()
             self.calibration_window.show()
         else:
             x1, y1, x2, y2 = sessionsdb.current_session["screen_region"]
             self.screen_region_window = RegionSelect(x1, y1, x2-x1, y2-y1)
             self.screen_region_window.cancelled.connect(handle_cancel)
+            self.screen_region_window.finished.connect(handle_finish)
             self.screen_region_window.show()
 
     @Slot(str, int)
@@ -714,17 +805,21 @@ class MainWindow(QMainWindow):
             return
         self.listeners_status[url].setCheckState(Qt.CheckState(state))
 
-    @Slot(int)
-    def update_ws_status(self, state: int) -> None:
-        self.ws_status.setCheckState(Qt.CheckState(state))
-
-    @Slot(int)
-    def update_anki_status(self, state: int) -> None:
-        self.anki_status.setCheckState(Qt.CheckState(state))
+    def update_status_slot_gen(self, status_widget: QCheckBox):
+        @Slot(int)
+        def update_status(state: int) -> None:
+            status_widget.setCheckState(Qt.CheckState(state))
+        return update_status
 
     @Slot(object)
-    def update_listwidget(self, line) -> None:
+    def add_line_listwidget(self, line) -> None:
         self.listwidget.addItem(line.text)
+
+    @Slot(int)
+    def remove_line_listwidget(self, line_idx) -> None:
+        item = self.listwidget.takeItem(line_idx)
+        if item:
+            del item
 
     @Slot(str, str)
     def update_anki_note_info(self, expression: str, sentence: str) -> None:
@@ -741,7 +836,8 @@ class MainWindow(QMainWindow):
         @Slot()
         def update_note_button() -> None:
             if settings.general.last_session == "Manual":
-                anki.start_manual_note_update(update_img=update_img, update_audio=update_audio)
+                screen_region=sessionsdb.current_session["screen_region"] if sessionsdb.current_session["use_screen_region"] else None
+                anki.start_manual_note_update(self.curr_win, screen_region, update_img=update_img, update_audio=update_audio)
                 return
             anki.start_auto_note_update(update_img=update_img, update_audio=update_audio, confirmation=sessionsdb.current_session["preview_note"])
         return update_note_button
@@ -789,6 +885,7 @@ class MainWindow(QMainWindow):
             "auto_update": settings.anki.auto_update_last_note,
             "open_in_browser": settings.anki.open_note_in_gui,
             "preview_note": True,
+            "monitor_last_note": True,
             "use_screen_region": False,
             "screen_region": (0, 0, 0, 0),
         }
@@ -798,7 +895,13 @@ class MainWindow(QMainWindow):
         self.session_select.setCurrentIndex(list(sessionsdb.sessions_dict.keys()).index(new_session_name))
 
     def del_session(self) -> None:
-        sessionsdb.delete_session(self.session_select.currentText())
+        curr_session = self.session_select.currentText()
+
+        alert = AlertDialog(f"Delete session '{curr_session}'?", cancel=True)
+        if not alert.exec():
+            return
+
+        sessionsdb.delete_session(curr_session)
         self.session_select.clear()
         self.session_select.addItems(list(sessionsdb.sessions_dict.keys()))
 
@@ -827,6 +930,11 @@ class MainWindow(QMainWindow):
         self.auto_update_check.setChecked(sessionsdb.current_session["auto_update"])
         self.open_in_browser_check.setChecked(sessionsdb.current_session["open_in_browser"])
         self.preview_note_check.setChecked(sessionsdb.current_session["preview_note"])
+
+        if sessionsdb.current_session["monitor_last_note"]:
+            self.last_note_radio.setChecked(True)
+        else:
+            self.selected_note_radio.setChecked(True)
 
         if settings.general.last_session == "Manual":
             self.auto_update_check.setEnabled(False)
@@ -900,12 +1008,12 @@ class MainWindow(QMainWindow):
 
     def set_window(self, index: int | None) -> None:
         if index is None or index < 0 or index > len(self.windows)-1:
-            screenshot.win = None
+            # screenshot.win = None
             self.curr_win = None
             logger.info("No Window Selected")
             return
 
-        screenshot.win = self.windows[index]
+        # screenshot.win = self.windows[index]
         # sessionsdb.current_session["WindowTitle"] = self.windows[index].title
         sessionsdb.update_session(
             settings.general.last_session,
@@ -921,7 +1029,7 @@ class MainWindow(QMainWindow):
 
         if self.audio_input_select.currentText() == "**No Input Selected**":
             self.monitoring_button.setEnabled(False)
-            # audio.audio_input = None
+            self.audio_input = None
             return
 
         prev_channels = audio.buffers["primary"].channels if "primary" in audio.buffers else audio.AudioBuffer.get_db_channels()
@@ -934,11 +1042,10 @@ class MainWindow(QMainWindow):
                 cancel=True,
             )
             if not alert.exec():
-                try:
-                    old_idx = self.audio_inputs.index(self.audio_input)
-                    self.audio_input_select.setCurrentIndex(old_idx)
-                except ValueError:
+                if self.audio_input is None or self.audio_input.name not in (a.name for a in self.audio_inputs):
                     self.audio_input_select.setCurrentText("**No Input Selected**")
+                else:
+                    self.audio_input_select.setCurrentText(self.audio_input.name)
                 return
             audiodb.clear()
             if "primary" in audio.buffers:
@@ -947,8 +1054,6 @@ class MainWindow(QMainWindow):
         self.audio_input = self.audio_inputs[index]
         settings.update_option("audio", "audio_input", self.audio_inputs[index].name)
         if "primary" not in audio.buffers:
-            # audio.buffer = audio.AudioBuffer(channels=audio.audio_input.channels, is_primary=True)
-            # audio.secondary_buffer = audio.AudioBuffer(channels=audio.audio_input.channels, max_time=0.5)
             audio.buffers["primary"] = audio.AudioBuffer(channels=self.audio_input.channels, is_primary=True)
             audio.buffers["secondary"] = audio.AudioBuffer(channels=self.audio_input.channels, max_time=0.5)
             self.player_state.total_intervals = len(audio.buffers["primary"])
@@ -964,6 +1069,15 @@ class MainWindow(QMainWindow):
             state == Qt.CheckState.Checked
             )
         return set_check_setting
+
+    @Slot(bool)
+    def set_anki_monitoring_last_note(self, state: bool) -> None:  # noqa: FBT001
+        sessionsdb.update_session(
+            settings.general.last_session,
+            "monitor_last_note",
+            state
+        )
+        # anki.AnkiContext.current_note = None
 
     def toggle_screen_region(self, state: Qt.CheckState) -> None:
         sessionsdb.update_session(
@@ -985,7 +1099,7 @@ class MainWindow(QMainWindow):
             self.set_window(self.window_select.currentIndex())
 
     def toggleMonitoring(self) -> None:
-        if not self.av_monitoring:
+        if not self.av_monitoring and self.audio_input:
             self.monitoring_button.setText("Stop Monitoring")
             self.av_monitoring = True
 
@@ -996,7 +1110,11 @@ class MainWindow(QMainWindow):
             self.audio_input_select.setDisabled(True)
             self.screen_region_check.setDisabled(True)
             self.screen_region_button.setDisabled(True)
-            startMonitoring(audio_input=self.audio_input)
+            self.continuous_recording.setDisabled(True)
+            self.app_select.setDisabled(True)
+            self.window_select.setDisabled(True)
+            self.monitoring_status_player_stacked.setCurrentWidget(self.monitoring_status_widgets)
+            startMonitoring(audio_input=self.audio_input, window=self.curr_win)
         else:
             stopMonitoring()
             self.monitoring_button.setText("Start Monitoring")
@@ -1005,6 +1123,10 @@ class MainWindow(QMainWindow):
             self.audio_input_select.setDisabled(False)
             self.screen_region_check.setDisabled(False)
             self.screen_region_button.setDisabled(False)
+            self.continuous_recording.setDisabled(False)
+            self.app_select.setDisabled(False)
+            self.window_select.setDisabled(False)
+            self.monitoring_status_player_stacked.setCurrentWidget(self.player_widget)
 
     @Slot(str)
     def openAlertDialog(self, txt: str) -> None:
@@ -1076,8 +1198,7 @@ class MainWindow(QMainWindow):
 
 
 def update_all_dbs() -> None:
-    # TODO: update some dbs while the app is running
-    # TODO: create window to show user saving progress
+    # TODO: Consider deleting
     logger.info("Updating database...")
     logger.info("Saving settings...")
     settings.store_settings()
@@ -1118,22 +1239,11 @@ def main() -> None:
     if aggr_id is not None:
         destroyAggregateDevice(aggr_id, tap_id)
 
-    # if audio.record_audio_buffer:
-    #     audio.record_audio_buffer.stop_recording()
-    #     audio.record_audio_buffer.join()
-    #     audio.record_audio_buffer = None
-
-    # if screenshot.screenshot_manager:
-    #     screenshot.screenshot_manager.stop_recording()
-    #     screenshot.screenshot_manager.join()
-    #     screenshot.screenshot_manager = None
     stopMonitoring()
 
     if window.player_state.playing and window.player:
         window.player.stop()
 
-    if util_sockets.ws_server:
-        util_sockets.ws_server.stop_server()
 
     # update_all_dbs()
 

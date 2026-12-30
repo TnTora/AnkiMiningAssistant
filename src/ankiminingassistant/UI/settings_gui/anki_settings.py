@@ -1,4 +1,3 @@
-import logging
 from threading import Event, Thread
 from time import sleep
 
@@ -27,27 +26,40 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from util.anki import (
+    AnkiContext,
     AnkiError,
     get_all_note_types_fields,
     get_media_dir,
     get_note_types,
 )
 from util.database import settings
+from util.logging_setup import get_logger
 
 from .custom_widgets import SettingItem, SettingsPage
 
-logger = logging.getLogger("app_logger")
+logger = get_logger()
+
+
+class MissingNoteTypeFields(Exception):
+
+    def __init__(self, missing_fields: dict[str, list[str]]):
+        super().__init__()
+        self.missing_fields = missing_fields
+
+    def __repr__(self) -> str:
+        return f"MissingNoteTypeFields: {self.missing_fields}."
 
 
 class NoteTypesForm(QWidget):
 
     note_removed = Signal(str)
     note_added = Signal(str)
+    note_types_updated = Signal(object)
 
-    def __init__(self, note_types: dict) -> None:
+    def __init__(self) -> None:
         super().__init__()
 
-        self.note_types_dict: dict[str, list[QWidget]] = note_types
+        self.registered_note_types_widgets_dict: dict[str, list[QWidget]] = {}
 
         self.notes_form = QFormLayout()
         self.notes_form.setContentsMargins(0, 0, 9, 0)
@@ -56,7 +68,7 @@ class NoteTypesForm(QWidget):
         self.notes_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         self.notes_form.setFormAlignment(Qt.AlignmentFlag.AlignRight)
 
-        for note in settings.anki.note_types:
+        for note in settings.anki.registered_note_types:
             tmp_label = QLabel(f"{note} ")
             tmp_tool_button = QToolButton()
 
@@ -64,7 +76,7 @@ class NoteTypesForm(QWidget):
             tmp_tool_button.setMinimumSize(QSize(23, 22))
             tmp_tool_button.clicked.connect(self.remove_note_slot_gen(note))
 
-            self.note_types_dict[note] = [tmp_label, tmp_tool_button]
+            self.registered_note_types_widgets_dict[note] = [tmp_label, tmp_tool_button]
 
             self.notes_form.addRow(tmp_label, tmp_tool_button)
 
@@ -86,10 +98,12 @@ class NoteTypesForm(QWidget):
 
         self.setLayout(self.notes_form)
 
+        self.note_types_updated.connect(self.update_note_types)
+
     def remove_note_slot_gen(self, note: str):
         @Slot()
         def remove_note():
-            row = self.note_types_dict.pop(note)
+            row = self.registered_note_types_widgets_dict.pop(note)
             self.notes_form.removeRow(row[1])
             # self.remove_note_field_row(note)
             self.note_removed.emit(note)
@@ -105,21 +119,30 @@ class NoteTypesForm(QWidget):
         new_button.setMinimumSize(QSize(23, 22))
         new_button.clicked.connect(self.remove_note_slot_gen(new_note))
         self.notes_form.takeRow(self.add_note_button)
-        self.note_types_dict[new_note] = [new_label, new_button]
+        self.registered_note_types_widgets_dict[new_note] = [new_label, new_button]
         self.notes_form.addRow(new_label, new_button)
         self.new_note_combo.setCurrentIndex(-1)
         self.notes_form.addRow(self.new_note_combo, self.add_note_button)
         # self.add_note_fields_row(new_note)
         self.note_added.emit(new_note)
 
+    @Slot(object)
+    def update_note_types(self, note_types: list[str]) -> None:
+        self.new_note_combo.clear()
+        self.new_note_combo.addItems(note_types)
+        self.new_note_combo.setCurrentIndex(-1)
+
 
 class NoteTypeFields(QWidget):
 
-    def __init__(self, note_type: str, card_fields: list, note_types_fields: dict) -> None:
+    note_fields_updated = Signal(object)
+    card_fields = ["Expression", "Sentence", "Sentence Audio", "Picture"]
+    NOT_AVAILABLE = "N/A"
+
+    def __init__(self, note_type: str) -> None:
         super().__init__()
         self.note_type = note_type
-        self.card_fields = card_fields
-        self.note_types_fields = note_types_fields
+        self.fields_combos: dict[str, QComboBox] = {}
 
         self.form_widget = QWidget()
 
@@ -138,20 +161,19 @@ class NoteTypeFields(QWidget):
         for field in self.card_fields:
             tmp_combo = QComboBox()
 
-            # if AnkiPage.found_note_types_fields is not None and AnkiPage.found_note_types_fields[note]:
-            #     tmp_combo.addItems(AnkiPage.found_note_types_fields[note])
             if settings.anki.note_types_fields and settings.anki.note_types_fields[note_type]:
                 tmp_combo.addItems(settings.anki.note_types_fields[note_type])
 
+            if field != "Expression":
+                tmp_combo.addItem(NoteTypeFields.NOT_AVAILABLE)
+
             tmp_combo.setCurrentIndex(-1)
-            if note_type in settings.anki.note_types:
-                text = getattr(settings.anki, field.lower().replace(" ", "_"))[note_type]
+            if note_type in settings.anki.registered_note_types:
+                text = settings.anki.registered_note_types[note_type].get(field, NoteTypeFields.NOT_AVAILABLE)
                 tmp_combo.setCurrentText(text)
 
             self.form_layout.addRow(field, tmp_combo)
-            self.note_types_fields[note_type][field] = tmp_combo
-
-        # self.note_types_fields[note_type]["widget"] = self.form_widget
+            self.fields_combos[field] = tmp_combo
 
         self.h_box = QHBoxLayout()
         self.h_box.setContentsMargins(13, 0, 0, 0)
@@ -165,10 +187,23 @@ class NoteTypeFields(QWidget):
 
         self.setLayout(self.h_box)
 
+        self.note_fields_updated.connect(self.update_fields)
+
+    @Slot(object)
+    def update_fields(self, fields: list[str]) -> None:
+        for field, combo in self.fields_combos.items():
+            old_text = combo.currentText()
+            combo.clear()
+            combo.addItems(fields)
+            if field != "Expression":
+                combo.addItem(NoteTypeFields.NOT_AVAILABLE)
+            combo.setCurrentText(old_text)
+
 
 class AnkiPage(SettingsPage):
 
     settings_widgets: dict[str, QWidget] = {}
+    media_dir_updated = Signal(str)
 
     def __init__(self) -> None:  # noqa: PLR0915
         super().__init__()
@@ -269,15 +304,12 @@ class AnkiPage(SettingsPage):
             description="Which note types can be updated",
         )
 
-        self.note_types = {}
+        self.note_types_form = NoteTypesForm()
 
-        self.note_types_form = NoteTypesForm(self.note_types)
-
-        AnkiPage.settings_widgets["note_types"] =  self.note_types_form.new_note_combo
+        # AnkiPage.settings_widgets["registered_note_types"] =  self.note_types_form.new_note_combo
         self.layout_rows.append((self.note_types_item, self.note_types_form))
 
-        self.note_types_fields = {}
-        self.card_fields = ["Expression", "Sentence", "Sentence Audio", "Picture"]
+        self.note_types_fields_widgets: dict[str, NoteTypeFields] = {}
 
         # --------------------------------------------------------------------------------------
         # ------ Building Layout ---------------------------------------------------------------
@@ -287,7 +319,7 @@ class AnkiPage(SettingsPage):
             self.main_layout.addWidget(widgets[0], row, 0, alignment=Qt.AlignmentFlag.AlignTop)
             self.main_layout.addWidget(widgets[1], row, 1, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
 
-        for note in self.note_types:
+        for note in self.note_types_form.registered_note_types_widgets_dict:
             self.add_note_fields_row(note)
 
         # --------------------------------------------------------------------------------------
@@ -297,14 +329,15 @@ class AnkiPage(SettingsPage):
         self.note_types_form.note_added.connect(self.add_note_fields_row)
         self.note_types_form.note_removed.connect(self.remove_note_field_row)
 
+        self.media_dir_updated.connect(self.media_line_edit.setText)
+
         self.thread_stop = Event()
         self.anki_thread = Thread(target=self.get_anki_info, daemon=True)
         self.anki_thread.start()
 
     def add_note_fields_row(self, note: str) -> None:
-        self.note_types_fields[note] = {}
-        tmp_fields_widget = NoteTypeFields(note, self.card_fields, self.note_types_fields)
-        self.note_types_fields[note]["widget"] = tmp_fields_widget
+        tmp_fields_widget = NoteTypeFields(note)
+        self.note_types_fields_widgets[note] = tmp_fields_widget
         new_row = self.main_layout.rowCount()
         self.main_layout.addWidget(tmp_fields_widget, new_row, 0, 1, 2, alignment=Qt.AlignmentFlag.AlignTop)
 
@@ -313,11 +346,14 @@ class AnkiPage(SettingsPage):
         self.main_layout.setRowStretch(new_row, 1)
 
     def remove_note_field_row(self, note: str) -> None:
-        self.main_layout.removeWidget(self.note_types_fields[note]["widget"])
-        self.note_types_fields[note]["widget"].deleteLater()
-        self.note_types_fields.pop(note)
+        self.main_layout.removeWidget(self.note_types_fields_widgets[note])
+        self.note_types_fields_widgets[note].deleteLater()
+        self.note_types_fields_widgets.pop(note)
 
-    def get_anki_info(self) -> None:  # noqa: C901
+    def get_anki_info(self) -> None:
+        # Get info from anki using AnkiConnect.
+        # Run this function in Thread
+
         while True:
             try:
                 if self.thread_stop.is_set():
@@ -325,37 +361,24 @@ class AnkiPage(SettingsPage):
 
                 if settings.anki.media_dir is None:
                     media_dir = get_media_dir()
-                    if media_dir is None:
-                        continue
                     settings.update_option("anki", "media_dir", media_dir)
-                    self.media_line_edit.setText(settings.anki.media_dir)
+                    self.media_dir_updated.emit(settings.anki.media_dir)
 
                 note_types = get_note_types()
                 fields = get_all_note_types_fields(note_types)
-                if fields is None:
-                    continue
 
-                old_idx = self.note_types_form.new_note_combo.currentIndex()
-                self.note_types_form.new_note_combo.clear()
-                self.note_types_form.new_note_combo.addItems(note_types)
-                self.note_types_form.new_note_combo.setCurrentIndex(old_idx)
+                self.note_types_form.note_types_updated.emit(note_types)
 
-                settings.anki.note_types_fields = fields
+                for note_type, widget in self.note_types_fields_widgets.items():
+                    if note_type in fields:
+                        widget.note_fields_updated.emit(fields[note_type])
+                    else:
+                        fields[note_type] = settings.anki.note_types_fields[note_type]
 
-                for note_type in self.note_types_fields:
-                    for field in self.note_types_fields[note_type]:
-                        if field == "widget":
-                            continue
-                        tmp_combo = self.note_types_fields[note_type][field]
-                        old_idx = tmp_combo.currentIndex()
-                        tmp_combo.clear()
-                        tmp_combo.addItems(fields[note_type])
-                        tmp_combo.setCurrentIndex(old_idx)
-                        if note_type in settings.anki.note_types:
-                            text = getattr(settings.anki, field.lower().replace(" ", "_"))[note_type]
-                            tmp_combo.setCurrentText(text)
+                settings.update_option("anki", "note_types_fields", fields)
                 break
             except AnkiError:
+                #TODO: inform user
                 pass
             except Exception as e:
                 # TODO: specify exceptions
@@ -373,33 +396,55 @@ class AnkiPage(SettingsPage):
         self.media_line_edit.setText(path)
         self.media_select.setDirectory(path)
 
-    def update_note_types_fields(self) -> list:
-        tmp_fields = {field.lower().replace(" ", "_"): {} for field in self.card_fields}
-        tmp_note_types = list(self.note_types.keys())
-        settings.update_option("anki", "note_types", tmp_note_types)
+    def reset_style(self, widget: QComboBox):
+        def reset_function():
+            widget.setStyleSheet("")
+            widget.currentIndexChanged.disconnect(reset_function)
+        return reset_function
 
-        missing_fields = []
+    def update_note_types_fields(self) -> None:
+        tmp_note_types = {note_type: {} for note_type in self.note_types_form.registered_note_types_widgets_dict}
+        missing_fields_widgets = []
+        missing_fields = {}
 
-        for note in self.note_types_fields:
-            for field, wdg in self.note_types_fields[note].items():
-                if field == "widget":
-                    continue
+        for note_type, widget in self.note_types_fields_widgets.items():
+            for field, wdg in widget.fields_combos.items():
                 tmp_text = wdg.currentText()
+
                 if not tmp_text:
-                    missing_fields.append(field)
+                    missing_fields_widgets.append(wdg)
+                    if note_type not in missing_fields:
+                        missing_fields[note_type] = []
+                    missing_fields[note_type].append(field)
                     continue
-                tmp_fields[field.lower().replace(" ", "_")][note] = tmp_text
 
-        if missing_fields:
-            return missing_fields
+                wdg.setStyleSheet("")
 
-        for field, value in tmp_fields.items():
-            settings.update_option("anki", field, value)
+                if tmp_text != NoteTypeFields.NOT_AVAILABLE:
+                    tmp_note_types[note_type][field] = tmp_text
 
-        return missing_fields
+        if missing_fields_widgets:
+            for wdg in missing_fields_widgets:
+                wdg.setStyleSheet("""
+                    QComboBox {
+                        background-color: #cc1111;
+                        selection-background-color: #5e81ac;
+                    }
+
+                    QComboBox:on {
+                        background-color: #454545;
+                    }
+                """)
+                wdg.currentIndexChanged.connect(self.reset_style(wdg))
+            logger.error("AnkiSettings update missing note types fields")
+            raise MissingNoteTypeFields(missing_fields=missing_fields)
+
+        settings.update_option("anki", "registered_note_types", tmp_note_types)
+        # refresh current_note with updated settings
+        AnkiContext.current_note = None
 
 
-    def update_settings(self) -> list:
+    def update_settings(self) -> None:
         for option, wdg in AnkiPage.settings_widgets.items():
             if isinstance(wdg, (QSpinBox, QDoubleSpinBox)):
                 value = wdg.value()
@@ -415,5 +460,4 @@ class AnkiPage(SettingsPage):
                     continue
             settings.update_option("anki", option, value)
 
-        missing_fields = self.update_note_types_fields()
-        return missing_fields
+        self.update_note_types_fields()

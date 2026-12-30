@@ -21,6 +21,7 @@ class SD_Device:
 
 
 def get_audio_inputs_sd() -> tuple[list[SD_Device], int | None]:
+    # reinitialize sounddevice in case connected devices changed since as of this time there is no hotplug feature
     sd._terminate()  # noqa: SLF001
     sd._initialize()  # noqa: SLF001
     audio_inputs: list[SD_Device] = [SD_Device(device) for device in sd.query_devices() if device["max_input_channels"] > 0]
