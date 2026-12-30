@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from util.anki import (
+    AnkiContext,
     AnkiError,
     get_all_note_types_fields,
     get_media_dir,
@@ -436,6 +437,8 @@ class AnkiPage(SettingsPage):
             raise MissingNoteTypeFields(missing_fields=missing_fields)
 
         settings.update_option("anki", "registered_note_types", tmp_note_types)
+        # refresh current_note with updated settings
+        AnkiContext.current_note = None
 
 
     def update_settings(self) -> None:
