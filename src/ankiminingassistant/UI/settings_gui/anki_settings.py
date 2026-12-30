@@ -203,6 +203,7 @@ class NoteTypeFields(QWidget):
 class AnkiPage(SettingsPage):
 
     settings_widgets: dict[str, QWidget] = {}
+    media_dir_updated = Signal(str)
 
     def __init__(self) -> None:  # noqa: PLR0915
         super().__init__()
@@ -328,6 +329,8 @@ class AnkiPage(SettingsPage):
         self.note_types_form.note_added.connect(self.add_note_fields_row)
         self.note_types_form.note_removed.connect(self.remove_note_field_row)
 
+        self.media_dir_updated.connect(self.media_line_edit.setText)
+
         self.thread_stop = Event()
         self.anki_thread = Thread(target=self.get_anki_info, daemon=True)
         self.anki_thread.start()
@@ -359,7 +362,7 @@ class AnkiPage(SettingsPage):
                 if settings.anki.media_dir is None:
                     media_dir = get_media_dir()
                     settings.update_option("anki", "media_dir", media_dir)
-                    self.media_line_edit.setText(settings.anki.media_dir)
+                    self.media_dir_updated.emit(settings.anki.media_dir)
 
                 note_types = get_note_types()
                 fields = get_all_note_types_fields(note_types)
