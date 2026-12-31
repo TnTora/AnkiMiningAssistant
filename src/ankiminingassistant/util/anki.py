@@ -135,6 +135,20 @@ class AnkiContext:
     curr_status: AnkiStatus = AnkiStatus.STOPPED
     start_session: datetime = datetime.now()
 
+    @classmethod
+    def get_current_note_and_fields(cls, *, update_img: bool, update_audio: bool) -> tuple[AnkiNote, dict[str, str]]:
+        if cls.current_note is None:
+            anki_signals.note_update_info.emit("No note selected")
+            raise TypeError("AnkiContext.current_note is None")
+
+        try:
+            note_fields = cls.current_note.get_necessary_fields(picture=update_img, audio=update_audio, strict=not (update_img and update_audio))
+        except MissingAnkiFields as e:
+            anki_signals.note_update_info.emit(f"Following fields not found: {", ".join(e.missing_fields)}.\n\nMake sure to configure them in Settings -> Anki")
+            raise e from e
+
+        return cls.current_note, note_fields
+
 
 class AnkiSignals(QObject):
     anki_status = Signal(int)
@@ -278,71 +292,74 @@ def estimate_last_interval(buffer_copy: "Sequence[audio.AudioInterval]") -> tupl
     return interval_start, interval_end
 
 
-def manual_update_note(window: Window | None, screen_region: tuple[int, ...] | None, *, update_img: bool = True, update_audio: bool = True) -> None:
-    if AnkiContext.current_note is None:
-        anki_signals.note_update_info.emit("No note selected")
-        return
-
+def get_media_dir_from_settings() -> str:
     if AnkiSettings.media_dir is None:
         anki_signals.note_update_info.emit("Anki media directory not set.\n\nGo to Settings -> Anki to setup AnkiConnect.")
-        return
+        raise TypeError("AnkiSettings.media_dir is None")
+    return AnkiSettings.media_dir
 
+
+def manual_update_note(window: Window | None, screen_region: tuple[int, ...] | None, *, update_img: bool = True, update_audio: bool = True) -> None:
+    """Manually update Anki note without without relying on lines stored."""
     try:
-        note_fields = AnkiContext.current_note.get_necessary_fields(picture=update_img, audio=update_audio, strict=not (update_img and update_audio))
-    except MissingAnkiFields as e:
-        anki_signals.note_update_info.emit(f"Following fields not found: {", ".join(e.missing_fields)}.\n\nMake sure to configure them in Settings -> Anki")
+        media_dir= get_media_dir_from_settings()
+        curr_note, note_fields = AnkiContext.get_current_note_and_fields(update_img=update_img, update_audio=update_audio)
+    except (MissingAnkiFields, TypeError):
         return
 
     update_fields = {}
     curr_time = datetime.now()
 
-    img_path = Path(AnkiSettings.media_dir) / f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"
-    audio_path = Path(AnkiSettings.media_dir) / f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3"
+    img_path = Path(media_dir) / f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"
+    audio_path = Path(media_dir) / f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3"
 
     if update_img and not update_audio:
+        # If updating only image take a new screenshot and add to note
         screenshot._take_screenshot(window=window, screen_region=screen_region, curr_time=curr_time, save_path=img_path)  # noqa: SLF001
         update_fields[note_fields["Picture"]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
-    else:
-        images: list[screenshot.ImageStored] = []
-        if update_img and "Picture" in note_fields:
-            screenshot._take_screenshot(window=window, screen_region=screen_region, curr_time=curr_time)  # noqa: SLF001
-            images = list(screenshot.images_tmp.deque)
+        curr_note.update(update_fields)
+        return
 
-        if update_audio and "Sentence Audio" in note_fields:
-            if "primary" not in audio.buffers:
-                anki_signals.note_update_info.emit("No audio buffer found")
-                return
+    # Updating audio or both
+    images: list[screenshot.ImageStored] = []
+    if update_img and "Picture" in note_fields:
+        # Take a new screenshot but load all stored images for the user to choose
+        screenshot._take_screenshot(window=window, screen_region=screen_region, curr_time=curr_time)  # noqa: SLF001
+        images = list(screenshot.images_tmp.deque)
 
-            buffer_copy = audio.buffers["primary"].copy_slice()
-            interval_start, interval_end = estimate_last_interval(buffer_copy)
-        else:
-            buffer_copy = None
-            interval_start, interval_end = 0, 0
-
-        anki_signals.note_update_confirm.emit(images, buffer_copy, (interval_start, interval_end), "")
-        res = anki_signals.wait_result()
-
-        if res is None:
+    if update_audio and "Sentence Audio" in note_fields:
+        if "primary" not in audio.buffers:
+            anki_signals.note_update_info.emit("No audio buffer found")
             return
 
-        img_idx, audio_interval, _ = res
+        buffer_copy = audio.buffers["primary"].copy_slice()
+        interval_start, interval_end = estimate_last_interval(buffer_copy)
+    else:
+        buffer_copy = None
+        interval_start, interval_end = 0, 0
 
-        if audio_interval and buffer_copy:
-            with sf.SoundFile(file=audio_path, mode="w", channels=audio.buffers["primary"].channels, samplerate=settings.audio.samplerate) as f:
-                for interval in islice(buffer_copy, audio_interval[0], audio_interval[1]):
-                    f.write(interval.data)
-            update_fields[note_fields["Sentence Audio"]] = f"[sound:{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3]"
+    anki_signals.note_update_confirm.emit(images, buffer_copy, (interval_start, interval_end), "")
+    res = anki_signals.wait_result()
 
-        if img_idx:
-            selected_img = images[img_idx]
-            with open(img_path, "wb") as f:
-                f.write(selected_img.img_bytesIO.getbuffer())
-            update_fields[note_fields["Picture"]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
+    if res is None:
+        return
 
+    img_idx, audio_interval, _ = res
 
-    if update_fields:
-        AnkiContext.current_note.update(update_fields)
-        # update_note(AnkiContext.current_note.nid, update_fields)
+    if audio_interval and buffer_copy:
+        with sf.SoundFile(file=audio_path, mode="w", channels=audio.buffers["primary"].channels, samplerate=settings.audio.samplerate) as f:
+            for interval in islice(buffer_copy, audio_interval[0], audio_interval[1]):
+                f.write(interval.data)
+        update_fields[note_fields["Sentence Audio"]] = f"[sound:{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3]"
+
+    if img_idx:
+        selected_img = images[img_idx]
+        with open(img_path, "wb") as f:
+            f.write(selected_img.img_bytesIO.getbuffer())
+        update_fields[note_fields["Picture"]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
+
+    curr_note.update(update_fields)
+
 
 
 class FoundLine:
@@ -405,7 +422,7 @@ def search_linesdb(sentence: str) -> FoundLine | None:
     return selected_line
 
 
-def find_line_images(found_line: FoundLine) -> list:
+def find_line_images(found_line: FoundLine) -> list[screenshot.ImageStored]:
     images = []
     for img in screenshot.images_tmp:
         if img.time < found_line.line.time:
@@ -418,13 +435,21 @@ def find_line_images(found_line: FoundLine) -> list:
 
 def note_update_confirmation(
         note: AnkiNote,
-        images: list,
+        images: list[screenshot.ImageStored],
         selected_line: FoundLine,
         *,
         save_path: str | Path,
         update_audio: bool
     ) -> tuple | None:
+    """
+    Generate confirmation dialog for Anki note updates.
 
+    note: Anki note to update
+    imgaes: list of images to pass to confirmation dialog
+    selected_line: line used to extract the timings for the audio interval
+    save_path: path to file in which to store extracted audio
+    update_audio: whether tto extract audio
+    """
     buffer_copy = None
     audio_interval = None
     line_audio = (None, None, None)
@@ -452,19 +477,12 @@ def note_update_confirmation(
 
     return line_audio, selected_img, line_update
 
-def auto_update_note(*, update_img: bool = True, update_audio: bool = True, confirmation: bool = False) -> None:  # noqa: C901
-    if AnkiContext.current_note is None:
-        anki_signals.note_update_info.emit("No note selected")
-        return
-
-    if AnkiSettings.media_dir is None:
-        anki_signals.note_update_info.emit("Anki media directory not set.\n\nGo to Settings -> Anki to setup AnkiConnect.")
-        return
-
+def auto_update_note(*, update_img: bool = True, update_audio: bool = True, confirmation: bool = False) -> None:
+    """Update Anki note by matching note Sentence with lines stored in the buffer."""
     try:
-        note_fields = AnkiContext.current_note.get_necessary_fields(picture=update_img, audio=update_audio, strict=not (update_img and update_audio))
-    except MissingAnkiFields as e:
-        anki_signals.note_update_info.emit(f"Following fields not found: {", ".join(e.missing_fields)}.\n\nMake sure to configure them in Settings -> Anki")
+        media_dir= get_media_dir_from_settings()
+        curr_note, note_fields = AnkiContext.get_current_note_and_fields(update_img=update_img, update_audio=update_audio)
+    except (MissingAnkiFields, TypeError):
         return
 
     line_audio = (None,)
@@ -475,7 +493,7 @@ def auto_update_note(*, update_img: bool = True, update_audio: bool = True, conf
     if util_sockets.selected_idxs:
         selected_line = manual_line_selection(util_sockets.selected_idxs)
     else:
-        selected_line = search_linesdb(AnkiContext.current_note.SentenceClean)
+        selected_line = search_linesdb(curr_note.SentenceClean)
 
     if selected_line is None:
         return
@@ -484,12 +502,12 @@ def auto_update_note(*, update_img: bool = True, update_audio: bool = True, conf
 
     images = find_line_images(selected_line) if (update_img and "Picture" in note_fields) else []
 
-    img_path = Path(AnkiSettings.media_dir) / f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"
-    audio_path = Path(AnkiSettings.media_dir) / f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3"
+    img_path = Path(media_dir) / f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"
+    audio_path = Path(media_dir) / f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3"
 
     if confirmation:
         res = note_update_confirmation(
-            AnkiContext.current_note, images, selected_line,
+            curr_note, images, selected_line,
             save_path=audio_path, update_audio=(update_audio and "Sentence Audio" in note_fields)
         )
         if res is None:
@@ -502,8 +520,8 @@ def auto_update_note(*, update_img: bool = True, update_audio: bool = True, conf
 
         selected_img = images[0] if images else None
 
-        if selected_line.line.text != AnkiContext.current_note.SentenceClean:
-            line_update = selected_line.line.text.replace(AnkiContext.current_note.SentenceClean, AnkiContext.current_note.Sentence)
+        if selected_line.line.text != curr_note.SentenceClean:
+            line_update = selected_line.line.text.replace(curr_note.SentenceClean, curr_note.Sentence)
             update_fields[note_fields["Sentence"]] = line_update
 
     if selected_img:
@@ -514,7 +532,7 @@ def auto_update_note(*, update_img: bool = True, update_audio: bool = True, conf
     if line_audio[0]:
         update_fields[note_fields["Sentence Audio"]] = f"[sound:{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3]"
 
-    AnkiContext.current_note.update(update_fields)
+    curr_note.update(update_fields)
     # update_note(AnkiContext.current_note.nid, update_fields)
 
 
