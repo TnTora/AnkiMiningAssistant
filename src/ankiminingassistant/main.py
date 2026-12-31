@@ -167,7 +167,7 @@ class UpdateSignals(QObject):
 
 class UpdateWorker(QRunnable):
 
-    def __init__(self, parent):
+    def __init__(self, parent: "MainWindow"):
         super().__init__()
         self.parent = parent
         self.signals = UpdateSignals()
@@ -187,19 +187,22 @@ class UpdateWorker(QRunnable):
 
     def update_apps_windows(self):
         """Update apps and windows selection QComboBox."""
+        # Do not update while selecting
         if self.parent.app_select.view().isVisible() or self.parent.window_select.view().isVisible():
             return
 
         if sessionsdb.current_session["use_screen_region"]:
             return
 
-        if self.parent.app_select.currentText == "**No App Selected**":
-            self.parent.apps = getAllApps()
+        apps = getAllApps()
+
+        if apps != self.parent.apps:
+            self.parent.apps = apps
             app_names = [a.localizedName() for a in self.parent.apps]
-            self.signals.update_apps.emit(app_names, -1)
-        else:
-            self.parent.apps = getAllApps()
-            app_names = [a.localizedName() for a in self.parent.apps]
+
+            if self.parent.app_select.currentText == "**No App Selected**":
+                self.signals.update_apps.emit(app_names, -1)
+                return
 
             try:
                 curr_app_idx = self.parent.apps.index(self.parent.curr_app)
@@ -209,15 +212,22 @@ class UpdateWorker(QRunnable):
                 self.signals.update_windows.emit([], -1)
                 return
 
-            self.parent.windows = getAppWindows(self.parent.apps[curr_app_idx])
+        if self.parent.curr_app is None:
+            return
 
-            win_titles = [w.title for w in self.parent.windows]
+        windows = getAppWindows(self.parent.curr_app)
 
-            try:
-                curr_win_idx = self.parent.windows.index(self.parent.curr_win)
-                self.signals.update_windows.emit(win_titles, curr_win_idx)
-            except ValueError:
-                self.signals.update_windows.emit(win_titles, -1)
+        if windows == self.parent.windows:
+            return
+
+        self.parent.windows = windows
+        win_titles = [w.title for w in self.parent.windows]
+
+        try:
+            curr_win_idx = self.parent.windows.index(self.parent.curr_win)
+            self.signals.update_windows.emit(win_titles, curr_win_idx)
+        except ValueError:
+            self.signals.update_windows.emit(win_titles, -1)
 
 
 class SessionComboBox(QComboBox):
@@ -916,16 +926,17 @@ class MainWindow(QMainWindow):
             logger.info("Session change detected, pausing monitoring")
             self.toggleMonitoring()
 
-        # settings.general.last_session = list(sessionsdb.sessions_dict.keys())[idx]
         settings.update_option(
             "general",
             "last_session",
             list(sessionsdb.sessions_dict.keys())[idx]
         )
         sessionsdb.current_session = sessionsdb.sessions_dict[settings.general.last_session]
+
         self.curr_app = None
         self.curr_win = None
 
+        self.screen_region_check.setChecked(sessionsdb.current_session["use_screen_region"])
         self.continuous_recording.setChecked(sessionsdb.current_session["continuous_recording"])
         self.auto_update_check.setChecked(sessionsdb.current_session["auto_update"])
         self.open_in_browser_check.setChecked(sessionsdb.current_session["open_in_browser"])
@@ -945,48 +956,46 @@ class MainWindow(QMainWindow):
             self.preview_note_check.setEnabled(True)
             self.session_select.setEditable(True)
 
-        try:
-            self.apps = getAllApps()
-            self.app_select.clear()
-            self.app_select.addItems([a.localizedName() for a in self.apps])
-            self.app_select.addItem("**No App Selected**")
-            self.app_select.setCurrentText("**No App Selected**")
+        self.apps = getAllApps()
+        self.app_select.clear()
+        self.app_select.addItems([a.localizedName() for a in self.apps])
+        self.app_select.addItem("**No App Selected**")
+        self.app_select.setCurrentText("**No App Selected**")
 
-            for i in range(len(self.apps)):
-                if self.apps[i].localizedName() == sessionsdb.current_session["AppName"]:
-                    self.app_select.setCurrentIndex(i)
-                    break
+        # Try selecting app from session settings
+        app_matches = [i for i, app in enumerate(self.apps) if app.localizedName() == sessionsdb.current_session["AppName"]]
 
-            if self.app_select.currentText() == "**No App Selected**":
-                if sessionsdb.current_session["AppName"]:
-                    msg = f"'{sessionsdb.current_session["AppName"]}' not running"
-                    self.status_bar.showMessage(msg, 5000)
-                    logger.info(msg)
-                return
-
-            self.set_app(self.app_select.currentIndex())
-            self.window_select.setCurrentText("**No Window Selected**")
-
-            for i in range(len(self.windows)):
-                if self.windows[i].title == sessionsdb.current_session["WindowTitle"]:
-                    self.window_select.setCurrentIndex(i)
-                    break
-
-            if self.window_select.currentText() == "**No Window Selected**":
-                msg = f"'{sessionsdb.current_session["WindowTitle"]}' window not found"
+        if not app_matches:
+            self.set_app(None)
+            if sessionsdb.current_session["AppName"]:
+                msg = f"'{sessionsdb.current_session["AppName"]}' not running"
                 self.status_bar.showMessage(msg, 5000)
-                # self.window_select.setCurrentText("**No Window Selected**")
-                # self.set_window(None)
                 logger.info(msg)
-                return
+            return
 
-            self.set_window(self.window_select.currentIndex())
-        finally:
-            self.screen_region_check.setChecked(sessionsdb.current_session["use_screen_region"])
+        # Try selecting window from session settings, loop is required in case of multiple instances of the same app
+        for app_idx in app_matches:
+            self.app_select.setCurrentIndex(app_idx)
+            self.set_app(app_idx)
+
+            for i, win in enumerate(self.windows):
+                if win.title == sessionsdb.current_session["WindowTitle"]:
+                    self.window_select.setCurrentIndex(i)
+                    self.set_window(i)
+                    return
+
+        msg = f"'{sessionsdb.current_session["WindowTitle"]}' window not found"
+        self.status_bar.showMessage(msg, 5000)
+        logger.info(msg)
 
     def set_app(self, index: int | None) -> None:
         if index is None or index < 0 or index > len(self.apps)-1:
             self.curr_app = None
+            self.curr_win = None
+            self.windows = []
+            self.window_select.clear()
+            self.window_select.addItem("**No Window Selected**")
+            self.window_select.setCurrentText("**No Window Selected**")
             logger.info("No App Selected")
             return
 
