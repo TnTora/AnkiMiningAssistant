@@ -14,6 +14,7 @@ from util.platform_util import capture_screenshot
 from util.shared import RecordingContext, RecordingState
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from os import PathLike
 
     from util.platform_util import Window
@@ -39,24 +40,24 @@ signals = ScreenshotSignals()
 class ImageStored:
     __slots__ = ["img_bytesIO", "time"]
 
-    def __init__(self, img_bytesIO, time=None) -> None:
+    def __init__(self, img_bytesIO: BytesIO, time: datetime | None = None) -> None:
         self.img_bytesIO = img_bytesIO
         self.time = time or datetime.now()
 
     def __repr__(self) -> str:
         return f"ImageStored [{self.time.strftime(format="%Y-%m-%d_%H-%M-%S")}]"
 
-    def size(self):
+    def size(self) -> int:
         return self.img_bytesIO.getbuffer().nbytes
 
 
 class ImageTempStorage:
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.deque: deque[ImageStored] = deque()
         self.load_from_db()
 
-    def load_from_db(self):
+    def load_from_db(self) -> None:
         for data, timestamp in imagedb.load_imgs():
             self.deque.append(ImageStored(img_bytesIO=BytesIO(data), time=datetime.fromtimestamp(timestamp)))
 
@@ -75,13 +76,13 @@ class ImageTempStorage:
             else:
                 break
 
-    def __iter__(self):
+    def __iter__(self) -> "Iterator[ImageStored]":
         return self.deque.__iter__()
 
-    def __getitem__(self, index):
+    def __getitem__(self, index: int) -> ImageStored:
         return self.deque[index]
 
-    def __len__(self):
+    def __len__(self) -> int:
         return self.deque.__len__()
 
     def __repr__(self) -> str:
