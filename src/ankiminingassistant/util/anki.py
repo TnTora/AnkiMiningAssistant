@@ -452,7 +452,7 @@ def note_update_confirmation(
     """
     buffer_copy = None
     audio_interval = None
-    line_audio = (None, None, None)
+    # line_audio = (None, None, None)
     if update_audio:
         line_audio = audio.buffers["primary"].extract_line_audio(selected_line.line.time, selected_line.next_line_time)
         buffer_copy: deque[audio.AudioInterval] | None = line_audio[0]
@@ -474,6 +474,8 @@ def note_update_confirmation(
         with sf.SoundFile(file=save_path, mode="w", channels=audio.buffers["primary"].channels, samplerate=settings.audio.samplerate) as f:
             for interval in islice(buffer_copy, audio_interval[0], audio_interval[1]):
                 f.write(interval.data)
+    else:
+        line_audio = (None, None, None)
 
     return line_audio, selected_img, line_update
 

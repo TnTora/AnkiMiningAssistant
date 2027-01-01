@@ -1,9 +1,10 @@
+import sys
 from collections.abc import Sequence
 from itertools import islice
 from math import ceil, floor
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal, Slot
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -16,10 +17,27 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSlider,
+    QSpacerItem,
+    QVBoxLayout,
     QWidget,
 )
 from util import audio
+from util.audio.shared_components import PlayerState
 from util.database import settings
+
+if sys.platform in ["win32", "darwin"]:
+    from util.audio.player_sd import PlayerWorkerSD
+    PlayerWorker = PlayerWorkerSD
+else:
+    from util.audio.player_sc import PlayerWorkerSC
+    PlayerWorker = PlayerWorkerSC
 
 
 def calculate_rms(a):
@@ -455,3 +473,149 @@ class AudioBar(QWidget):
         self.draw_timeline(painter, start_px, end_px)
 
         painter.end()
+
+
+class ScrollableAudioBarPlayer(QWidget):
+
+    def __init__(
+        self,
+        h: int,
+        audio_data: Sequence[audio.AudioInterval],
+        start_interval: int,
+        end_interval: int,
+        parent: QWidget | None = None
+    ) -> None:
+
+        super().__init__(parent)
+        self.h = h
+        self.audio_data = audio_data
+        self.start_interval = start_interval
+        self.end_interval = end_interval
+        self.original_selection = (start_interval, end_interval)
+
+        self.audio_bar = AudioBar(h=80, audio_data=self.audio_data, start_interval=self.start_interval, end_interval=self.end_interval)
+        self.audio_bar.setPlayable(False)
+
+        self.audio_bar.player_cursor_updated.connect(
+            self.update_bar_cursor
+        )
+
+        self.zoom_slider = QSlider()
+        self.zoom_slider.setOrientation(Qt.Orientation.Horizontal)
+        self.zoom_slider.setMinimum(0)
+        self.zoom_slider.setMaximum(31)
+        self.zoom_slider.setValue(self.audio_bar.zoom_max - self.audio_bar.zoom)
+        self.zoom_slider.setFixedWidth(100)
+        # self.zoom_slider.setInvertedAppearance(True)
+
+        self.zoom_slider.valueChanged.connect(
+            self.update_zoom
+        )
+
+        self.scroll_audio = QScrollArea()
+        self.scroll_audio.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_audio.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.scroll_audio.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # self.scroll_audio.setMaximumWidth(500)
+        self.scroll_audio.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum)
+        self.scroll_audio.setWidget(self.audio_bar)
+        self.scroll_audio.setStyleSheet("""
+            QScrollArea{
+                border: 1px solid #909090;
+                border-radius:2px;
+            }
+        """)
+
+        self.scroll_audio.ensureVisible(int(self.audio_bar.left_handle_x), 0, xmargin=self.scroll_audio.width()-100)
+
+        self.player_state = PlayerState()
+        self.player = PlayerWorker(self.player_state, audio_data=self.audio_data)
+
+        self.play_button = QPushButton("Play")
+        self.play_button.clicked.connect(self.playAudio)
+        self.player_state.signals.cursor_update.connect(
+            self.update_cursor
+        )
+        self.player_state.setCursor(self.audio_bar.left_handle)
+
+        self.reset_button = QPushButton("Reset Selection")
+        self.reset_button.clicked.connect(self.reset_selection)
+
+        self.zoom_label = QLabel("Zoom:")
+        self.zoom_label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        self.zoom_label.setContentsMargins(0, 0, 0, 4)
+        # TODO: change label text to zoom icon
+
+        self.bottom_audio_layout = QHBoxLayout()
+        self.bottom_audio_layout.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.bottom_audio_layout.addWidget(self.play_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.bottom_audio_layout.addWidget(self.reset_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.bottom_audio_layout.addSpacerItem(QSpacerItem(50, 5, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed))
+        self.bottom_audio_layout.addWidget(self.zoom_label, alignment=Qt.AlignmentFlag.AlignRight)
+        self.bottom_audio_layout.addWidget(self.zoom_slider, alignment=Qt.AlignmentFlag.AlignRight)
+        self.bottom_audio_layout.setStretch(1, 1)
+
+        self.main_layout = QVBoxLayout()
+        self.main_layout.setContentsMargins(0, 0, 0, 0)
+
+        self.main_layout.addWidget(self.scroll_audio)
+        self.main_layout.addSpacerItem(QSpacerItem(5, 5))
+        self.main_layout.addLayout(self.bottom_audio_layout)
+
+        self.setLayout(self.main_layout)
+
+
+    def getRange(self) -> tuple[int, int]:
+        return self.audio_bar.getRange()
+
+    @Slot(int)
+    def update_bar_cursor(self, cursor):
+        self.player_state.setCursor(cursor)
+
+    @Slot(int)
+    def update_bar_zoom(self, zoom):
+        self.zoom_slider.setValue(zoom)
+
+    @Slot(int)
+    def update_cursor(self, cursor: int) -> None:
+        if cursor < self.audio_bar.left_handle:
+            cursor = self.audio_bar.left_handle
+            self.audio_bar.setPlayerCursor(cursor=self.audio_bar.left_handle)
+        elif cursor >= self.audio_bar.right_handle:
+            # cursor = self.audio_bar.right_handle
+            self.player.stop()
+            self.play_button.setText("Play")
+            # self.audio_bar.setPlayerCursor(cursor=self.audio_bar.right_handle)
+            self.audio_bar.setPlayable(False)
+            return
+        else:
+            self.audio_bar.setPlayerCursor(cursor)
+
+        cursor_x = self.audio_bar.spacing_px + self.audio_bar.interval_w_px/2 + cursor/self.audio_bar.zoom * self.audio_bar.interval_and_spacing_px
+        if self.player_state.playing:
+            self.scroll_audio.ensureVisible(int(cursor_x), 0)
+
+    @Slot(int)
+    def update_zoom(self, value: int) -> None:
+        value = self.audio_bar.zoom_max - value
+        self.audio_bar.setZoom(value)
+        self.scroll_audio.ensureVisible(int(self.audio_bar.left_handle_x), 0, xmargin=self.scroll_audio.width()-100)
+
+    @Slot()
+    def reset_selection(self) -> None:
+        self.audio_bar.setRange(*self.original_selection)
+        self.scroll_audio.ensureVisible(int(self.audio_bar.left_handle_x)+200, 0)
+
+    @Slot()
+    def playAudio(self) -> None:
+        if self.player_state.playing:
+            self.play_button.setText("Play")
+            self.player.stop()
+        else:
+            if self.audio_bar.player_cursor < 0:
+                self.player_state.setCursor(self.audio_bar.left_handle)
+                self.audio_bar.setPlayerCursor(self.audio_bar.left_handle)
+            self.audio_bar.setPlayable(True)
+            self.play_button.setText("Pause")
+            self.player = PlayerWorker(self.player_state, audio_data=self.audio_data)
+            self.player.start()

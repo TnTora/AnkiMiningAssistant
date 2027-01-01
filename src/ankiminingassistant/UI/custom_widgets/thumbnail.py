@@ -1,11 +1,23 @@
+from typing import TYPE_CHECKING
+
 from PIL import Image
 from PIL.ImageQt import ImageQt
 from PySide6.QtCore import QRunnable, Qt, QThreadPool, Signal, SignalInstance, Slot
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
     QLabel,
+    QScrollArea,
     QSizePolicy,
+    QVBoxLayout,
+    QWidget,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from util.screenshot import ImageStored
 
 
 class ImageLoader(QRunnable):
@@ -106,3 +118,62 @@ class Thumbnail(QLabel):
 
         painter.drawRect(0, 0, self.size().width(), self.size().height())
         painter.end()
+
+
+class ThumbnailSelector(QWidget):
+
+    def __init__(self, images: "Sequence[ImageStored]", parent = None):
+
+        super().__init__(parent)
+        self.images = images
+        self.img_loader_threadpool = QThreadPool()
+        self.selected_img_idx = 0
+
+        self.curr_img = Thumbnail(self.images[0].img_bytesIO, 400)
+
+        self.thumbnails = []
+
+        for i, img in enumerate(self.images):
+            tmp_thumb = Thumbnail(img.img_bytesIO, w=100, index=i, selectable=True, threadpool=self.img_loader_threadpool)
+            tmp_thumb.clicked.connect(self.select_img)
+            self.thumbnails.append(tmp_thumb)
+
+        self.thumbnails[0].setSelected(True)
+
+        self.side_thumbs_layout = QVBoxLayout()
+        self.side_thumbs_layout.setContentsMargins(3, 0, 0, 0)
+        for thumb in self.thumbnails:
+            self.side_thumbs_layout.addWidget(thumb)
+
+        self.scroll_content = QWidget()
+        self.scroll_content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.scroll_content.setLayout(self.side_thumbs_layout)
+
+        self.scroll_thumbs = QScrollArea()
+        self.scroll_thumbs.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_thumbs.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_thumbs.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.scroll_thumbs.setViewportMargins(0, 0, 2, 0)
+        self.scroll_thumbs.setMaximumHeight(self.curr_img.sizeHint().height())
+        self.scroll_thumbs.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.scroll_thumbs.setWidget(self.scroll_content)
+
+        self.thumbs_layout = QHBoxLayout()
+        self.thumbs_layout.setSpacing(3)
+        self.thumbs_layout.setContentsMargins(0, 0, 0, 0)
+        self.thumbs_layout.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+
+        self.thumbs_layout.addWidget(self.curr_img)
+        self.thumbs_layout.addWidget(self.scroll_thumbs)
+
+        self.setLayout(self.thumbs_layout)
+
+    @Slot(int)
+    def select_img(self, i: int) -> None:
+        self.thumbnails[self.selected_img_idx].setSelected(False)
+        self.selected_img_idx = i
+        self.thumbnails[self.selected_img_idx].setSelected(True)
+        self.curr_img.setImage(self.images[i].img_bytesIO)
+
+    def get_selected_img_idx(self) -> int:
+        return self.selected_img_idx
