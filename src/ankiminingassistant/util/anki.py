@@ -315,7 +315,7 @@ def manual_update_note(window: Window | None, screen_region: tuple[int, ...] | N
 
     if update_img and not update_audio:
         # If updating only image take a new screenshot and add to note
-        screenshot._take_screenshot(window=window, screen_region=screen_region, curr_time=curr_time, save_path=img_path)  # noqa: SLF001
+        screenshot._take_screenshot(window=window, screen_region=screen_region, save_path=img_path)  # noqa: SLF001
         update_fields[note_fields["Picture"]] = f'<img alt="snapshot" src="{f"{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.webp"}">'
         curr_note.update(update_fields)
         return
@@ -324,7 +324,7 @@ def manual_update_note(window: Window | None, screen_region: tuple[int, ...] | N
     images: list[screenshot.ImageStored] = []
     if update_img and "Picture" in note_fields:
         # Take a new screenshot but load all stored images for the user to choose
-        screenshot._take_screenshot(window=window, screen_region=screen_region, curr_time=curr_time)  # noqa: SLF001
+        screenshot._take_screenshot(window=window, screen_region=screen_region)  # noqa: SLF001
         images = list(screenshot.images_tmp.deque)
 
     if update_audio and "Sentence Audio" in note_fields:

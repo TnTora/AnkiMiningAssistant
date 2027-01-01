@@ -2,6 +2,7 @@ import threading
 from collections import deque
 from datetime import datetime, timedelta
 from io import BytesIO
+from queue import Empty, Queue
 from time import sleep
 from typing import TYPE_CHECKING
 
@@ -96,17 +97,11 @@ screenshot_manager: "ScreenshotManager | None" = None
 def _take_screenshot(
     window: "Window | None" = None,
     screen_region: tuple[int, ...] | None = None,
-    curr_time: datetime | None = None,
-    wait_sec: float | None = None,
     save_path: "PathLike | str | None" = None
 ) -> None:
 
-    if wait_sec is not None:
-        sleep(wait_sec)
-
-    # screen_region = sessionsdb.current_session["screen_region"] if sessionsdb.current_session["use_screen_region"] else None
-
     if screen_region and ImageSettings.pixel_ratio:
+        # Adjust screen region based on calibration settings
         offsets = (
             ImageSettings.offsets["x"],
             ImageSettings.offsets["y"],
@@ -123,7 +118,7 @@ def _take_screenshot(
         return
 
     if isinstance(tmp_img, BytesIO):
-        images_tmp.append(ImageStored(img_bytesIO=tmp_img, time=curr_time))
+        images_tmp.append(ImageStored(img_bytesIO=tmp_img))
         signals.screenshot_state.emit(2)
 
 
@@ -131,6 +126,31 @@ def take_screenshot(window: "Window | None" = None, screen_region: tuple[int, ..
     screenshot_thread = threading.Thread(target=_take_screenshot, args=(window, screen_region), daemon=True)
     screenshot_thread.start()
     return screenshot_thread
+
+
+class ScreenshotScheduler(threading.Thread):
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tasks = Queue()
+        self.timeout = ImageSettings.capture_interval+0.5
+        self.stop_event = threading.Event()
+
+    def stop_thread(self) -> None:
+        self.stop_event.set()
+
+    def schedule_screenshot(self, *args) -> None:
+        self.tasks.put_nowait(args)
+
+    def run(self) -> None:
+        while True:
+            try:
+                args = self.tasks.get(timeout=self.timeout)
+                if RecordingContext.state == RecordingState.RECORDING:
+                    _take_screenshot(*args)
+            except Empty:
+                if self.stop_event.is_set():
+                    break
 
 
 class ScreenshotManager(threading.Thread):
@@ -141,15 +161,19 @@ class ScreenshotManager(threading.Thread):
         self.interval = interval
         self.window = window
         self.screen_region = screen_region
+        self.scheduler = ScreenshotScheduler()
 
     def stop_recording(self) -> None:
         self.stop_rec.set()
+        self.scheduler.stop_thread()
 
     def run(self) -> None:
+        self.scheduler.start()
         while True:
             signals.screenshot_state.emit(1)
+
             if self.stop_rec.is_set():
                 break
-            if RecordingContext.state == RecordingState.RECORDING:
-                take_screenshot(self.window, self.screen_region)
+
+            self.scheduler.schedule_screenshot(self.window, self.screen_region)
             sleep(self.interval)

@@ -87,13 +87,13 @@ class LinesTempStorage:
 
 text_stored = LinesTempStorage()
 
-
+#TODO: move all screenshot specific parameters in a single context
 class WebsocketManagerThread(threading.Thread):
     def __init__(self,
         ws_port: int,
         listen_urls: list[str] | None = None,
         window: Window | None = None,
-        screen_region: tuple[int, ...] | None = None
+        screen_region: tuple[int, ...] | None = None,
     ) -> None:
 
         super().__init__(daemon=True)
@@ -104,7 +104,6 @@ class WebsocketManagerThread(threading.Thread):
         self._event = threading.Event()
         self.main_task: asyncio.Task | None = None
         self.tasks: list[asyncio.Task] = []
-        self.ss_tasks: deque[asyncio.Task] = deque(maxlen=10)
         self.ws_port = ws_port
         self.unsent_text = []
         self.listen_urls: list[str] = listen_urls if listen_urls is not None else []
@@ -127,11 +126,11 @@ class WebsocketManagerThread(threading.Thread):
         socket_signals.listener_state.emit("all", 0)
 
 
-    def _take_screenshot(self, line_time: datetime) -> None:
-        ss_task = asyncio.create_task(
-            asyncio.to_thread(screenshot._take_screenshot,window=self.window, screen_region=self.screen_region, curr_time=line_time, wait_sec=0.2)  # noqa: SLF001
-        )
-        self.ss_tasks.append(ss_task)
+    def _take_screenshot(self) -> None:
+        if screenshot.screenshot_manager is None:
+            logger.error("")
+            return
+        screenshot.screenshot_manager.scheduler.schedule_screenshot(self.window, self.screen_region)
 
     def do_nothing(*args) -> None:
         pass
@@ -225,7 +224,7 @@ class WebsocketManagerThread(threading.Thread):
                     text_stored.append(LineStored(text=sentence, time=line_time))
                     if audio.record_audio_buffer:
                         audio.record_audio_buffer.resume_recording()
-                    self.take_screenshot(line_time)
+                    self.take_screenshot()
 
     async def new_listener(self, url: str) -> None:
         is_Luna = False
