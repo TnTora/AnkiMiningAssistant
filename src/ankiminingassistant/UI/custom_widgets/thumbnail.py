@@ -91,7 +91,7 @@ class Thumbnail(QLabel):
 
     def paintEvent(self, arg__1):
         super().paintEvent(arg__1)
-        if not self.selectable:
+        if not self.selectable or not self.isEnabled():
             return
         if not self.hover and not self.selected:
             return

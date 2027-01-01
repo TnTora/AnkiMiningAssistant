@@ -307,7 +307,7 @@ class AudioBar(QWidget):
 
     def draw_bars(self, painter: QPainter, start_idx: int, end_idx: int) -> None:
         self.calculate_intervals(start_idx, end_idx)
-        voice_color = QColor(216, 191, 65)
+        voice_color = QColor(216, 191, 65) if self.isEnabled() else QColor(150, 150, 150)
         no_voice_color = QColor(20, 20, 20)
 
         pen = QPen()
@@ -342,8 +342,13 @@ class AudioBar(QWidget):
             bar_x_pos += self.interval_and_spacing_px
 
     def draw_selection_box(self, painter: QPainter) -> None:
-        selection_color_pen = QColor(252, 115, 10)
-        selection_color_brush = QColor(252, 115, 10, 127)
+        if self.isEnabled():
+            selection_color_pen = QColor(252, 115, 10)
+            selection_color_brush = QColor(252, 115, 10, 127)
+        else:
+            selection_color_pen = QColor(30, 30, 30)
+            selection_color_brush = QColor(50, 50, 50, 127)
+
 
         pen = QPen()
         brush = QBrush()
