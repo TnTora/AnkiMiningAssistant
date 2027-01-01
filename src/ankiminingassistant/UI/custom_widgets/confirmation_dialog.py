@@ -11,6 +11,7 @@ from PySide6.QtGui import (
     QFont,
 )
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFrame,
@@ -149,59 +150,38 @@ class NotePreviewDialog(QDialog):
         self.header_font.setPointSize(18)
 
         # --------------------------------------------------------------------------------------
-        # ------------- Image Preview ----------------------------------------------------------
-        # --------------------------------------------------------------------------------------
-
-        if self.imgs:
-            self.img_top_label = QLabel("Image Preview")
-            self.img_top_label.setFont(self.header_font)
-            self.img_loader_threadpool = QThreadPool()
-
-            self.curr_img = Thumbnail(self.imgs[0].img_bytesIO, 400)
-
-            self.thumbnails = []
-
-            for i in range(len(self.imgs)):
-                tmp_thumb = Thumbnail(self.imgs[i].img_bytesIO, w=100, index=i, selectable=True, threadpool=self.img_loader_threadpool)
-                tmp_thumb.clicked.connect(self.select_img)
-                self.thumbnails.append(tmp_thumb)
-
-            self.thumbnails[0].setSelected(True)
-
-            self.side_thumbs_layout = QVBoxLayout()
-            self.side_thumbs_layout.setContentsMargins(3, 0, 0, 0)
-            for thumb in self.thumbnails:
-                self.side_thumbs_layout.addWidget(thumb)
-
-            self.scroll_content = QWidget()
-            self.scroll_content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-            self.scroll_content.setLayout(self.side_thumbs_layout)
-
-            self.scroll_thumbs = QScrollArea()
-            self.scroll_thumbs.setFrameShape(QFrame.Shape.NoFrame)
-            self.scroll_thumbs.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            self.scroll_thumbs.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
-            self.scroll_thumbs.setViewportMargins(0, 0, 2, 0)
-            self.scroll_thumbs.setMaximumHeight(self.curr_img.sizeHint().height())
-            self.scroll_thumbs.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-            self.scroll_thumbs.setWidget(self.scroll_content)
-
-            self.thumbs_layout = QHBoxLayout()
-            self.thumbs_layout.setSpacing(3)
-            self.thumbs_layout.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-            self.thumbs_layout.addWidget(self.curr_img)
-            self.thumbs_layout.addWidget(self.scroll_thumbs)
-
-        # --------------------------------------------------------------------------------------
         # ------------- Audio Preview ----------------------------------------------------------
         # --------------------------------------------------------------------------------------
 
+        # create audio widgets before thumbnails or audiobar creation will stall untill thumbnails are loaded
         if self.audio_data is not None:
             if self.audio_range is None:
                 raise ValueError("NotePreviewDialog: no audio_range provided for audio_data")
 
+            self.audio_header = QWidget()
             self.audio_top_label = QLabel("Audio Preview")
             self.audio_top_label.setFont(self.header_font)
+            self.audio_top_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+            self.audio_enabled_check = QCheckBox()
+            self.audio_enabled_check.setChecked(True)
+            self.audio_enabled_check.checkStateChanged.connect(self.toggle_audio)
+
+            self.audio_enabled_check.setStyleSheet("margin-top: 2px;")
+
+            self.audio_header_layout = QHBoxLayout()
+            self.audio_header_layout.setSpacing(20)
+            self.audio_header_layout.addWidget(self.audio_top_label, alignment=Qt.AlignmentFlag.AlignLeft)
+
+            if self.imgs:
+                self.audio_enabled_check.setEnabled(True)
+                self.audio_header_layout.addWidget(self.audio_enabled_check, alignment=Qt.AlignmentFlag.AlignRight)
+            else:
+                self.audio_enabled_check.setEnabled(False)
+
+            self.audio_header.setLayout(self.audio_header_layout)
+
+
 
             #TODO: Create a separate ScrollableAudioBarPlayer custom widget
             self.audio_bar = AudioBar(h=80, audio_data=self.audio_data, start_interval=self.audio_range[0], end_interval=self.audio_range[1])
@@ -267,6 +247,72 @@ class NotePreviewDialog(QDialog):
             self.bottom_audio_layout.setStretch(1, 1)
 
         # --------------------------------------------------------------------------------------
+        # ------------- Image Preview ----------------------------------------------------------
+        # --------------------------------------------------------------------------------------
+
+        if self.imgs:
+            self.img_header = QWidget()
+            self.img_top_label = QLabel("Image Preview")
+            self.img_top_label.setFont(self.header_font)
+            self.img_top_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            self.img_loader_threadpool = QThreadPool()
+
+            self.img_enabled_check = QCheckBox()
+            self.img_enabled_check.setChecked(True)
+            self.img_enabled_check.checkStateChanged.connect(self.toggle_images)
+
+            self.img_enabled_check.setStyleSheet("margin-top: 2px;")
+
+            self.img_header_layout = QHBoxLayout()
+            self.img_header_layout.setSpacing(20)
+            self.img_header_layout.addWidget(self.img_top_label, alignment=Qt.AlignmentFlag.AlignLeft)
+
+            if self.audio_data:
+                self.img_enabled_check.setEnabled(True)
+                self.img_header_layout.addWidget(self.img_enabled_check, alignment=Qt.AlignmentFlag.AlignRight)
+            else:
+                self.img_enabled_check.setEnabled(False)
+
+            self.img_header.setLayout(self.img_header_layout)
+
+            self.curr_img = Thumbnail(self.imgs[0].img_bytesIO, 400)
+
+            self.thumbnails = []
+
+            for i in range(len(self.imgs)):
+                tmp_thumb = Thumbnail(self.imgs[i].img_bytesIO, w=100, index=i, selectable=True, threadpool=self.img_loader_threadpool)
+                tmp_thumb.clicked.connect(self.select_img)
+                self.thumbnails.append(tmp_thumb)
+
+
+            self.thumbnails[0].setSelected(True)
+
+            self.side_thumbs_layout = QVBoxLayout()
+            self.side_thumbs_layout.setContentsMargins(3, 0, 0, 0)
+            for thumb in self.thumbnails:
+                self.side_thumbs_layout.addWidget(thumb)
+
+            self.scroll_content = QWidget()
+            self.scroll_content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            self.scroll_content.setLayout(self.side_thumbs_layout)
+
+            self.scroll_thumbs = QScrollArea()
+            self.scroll_thumbs.setFrameShape(QFrame.Shape.NoFrame)
+            self.scroll_thumbs.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.scroll_thumbs.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+            self.scroll_thumbs.setViewportMargins(0, 0, 2, 0) 
+            self.scroll_thumbs.setMaximumHeight(self.curr_img.sizeHint().height())
+            self.scroll_thumbs.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            self.scroll_thumbs.setWidget(self.scroll_content)
+
+            self.thumbs_layout = QHBoxLayout()
+            self.thumbs_layout.setSpacing(3)
+            self.thumbs_layout.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            self.thumbs_layout.addWidget(self.curr_img)
+            self.thumbs_layout.addWidget(self.scroll_thumbs)
+
+
+        # --------------------------------------------------------------------------------------
         # ------------- Sentence Preview -------------------------------------------------------
         # --------------------------------------------------------------------------------------
 
@@ -288,11 +334,11 @@ class NotePreviewDialog(QDialog):
 
         self.main_layout = QVBoxLayout()
         if self.imgs:
-            self.main_layout.addWidget(self.img_top_label)
+            self.main_layout.addWidget(self.img_header)
             self.main_layout.addLayout(self.thumbs_layout)
             self.main_layout.addSpacerItem(QSpacerItem(5, 20))
         if self.audio_data:
-            self.main_layout.addWidget(self.audio_top_label)
+            self.main_layout.addWidget(self.audio_header)
             self.main_layout.addWidget(self.scroll_audio)
             self.main_layout.addLayout(self.bottom_audio_layout)
             self.main_layout.addSpacerItem(QSpacerItem(5, 20))
@@ -325,6 +371,22 @@ class NotePreviewDialog(QDialog):
             self.play_button.setText("Pause")
             self.player = PlayerWorker(self.player_state, audio_data=self.audio_data)
             self.player.start()
+
+    @Slot(Qt.CheckState)
+    def toggle_audio(self, state: Qt.CheckState) -> None:
+        enabled = state == Qt.CheckState.Checked
+        self.audio_bar.setEnabled(enabled)
+        self.zoom_slider.setEnabled(enabled)
+        self.scroll_audio.setEnabled(enabled)
+        self.play_button.setEnabled(enabled)
+        self.reset_button.setEnabled(enabled)
+
+    @Slot(Qt.CheckState)
+    def toggle_images(self, state: Qt.CheckState) -> None:
+        enabled = state == Qt.CheckState.Checked
+        self.scroll_thumbs.setEnabled(enabled)
+        self.scroll_content.setEnabled(enabled)
+        self.curr_img.setEnabled(enabled)
 
     @Slot(int)
     def update_bar_cursor(self, cursor):
@@ -368,10 +430,12 @@ class NotePreviewDialog(QDialog):
         tmp_img_idx = None
         tmp_interval = None
         tmp_sentence = None
-        if self.imgs:
+
+        if self.imgs and self.img_enabled_check.isChecked():
             tmp_img_idx = self.selected_img_idx
-        if self.audio_data:
+        if self.audio_data and self.audio_enabled_check.isChecked():
             tmp_interval = self.audio_bar.getRange()
         if self.sentence:
             tmp_sentence = self.sentence_text_edit.toPlainText().strip()
+
         return tmp_img_idx, tmp_interval, tmp_sentence
