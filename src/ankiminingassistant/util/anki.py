@@ -352,7 +352,7 @@ def manual_update_note(window: Window | None, screen_region: tuple[int, ...] | N
                 f.write(interval.data)
         update_fields[note_fields["Sentence Audio"]] = f"[sound:{curr_time.strftime('%Y-%m-%d_%H_%M_%S')}.mp3]"
 
-    if img_idx:
+    if img_idx is not None:
         selected_img = images[img_idx]
         with open(img_path, "wb") as f:
             f.write(selected_img.img_bytesIO.getbuffer())
